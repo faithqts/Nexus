@@ -1,4 +1,4 @@
-﻿local NX = Nexus
+local NX = Nexus
 NX.Functions = NX.Functions or {}
 local FN = NX.Functions
 
@@ -16,16 +16,56 @@ FN.DEFAULT_FONT_PATH = FN.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
 FN.DEFAULT_FONT_NAME = FN.DEFAULT_FONT_NAME or "FrizQT"
 FN.ANCHOR_MIN_WIDTH = FN.ANCHOR_MIN_WIDTH or 350
 FN.ANCHOR_MIN_HEIGHT = FN.ANCHOR_MIN_HEIGHT or 1
-FN.VOICE_PACK_DEFAULT = FN.VOICE_PACK_DEFAULT or "xalatath"
-FN.VOICE_PACK_ACTORS = FN.VOICE_PACK_ACTORS or {
-    xalatath = "Xalatath",
-    liadrin = "Liadrin",
-    cortana = "Cortana",
-    hazel = "Hazel",
-    ion = "Ion",
-    jimmy = "Jimmy",
-    khadgar = "Khadgar",
-    magni = "Magni",
+-- The palette offered by every colour setting.
+FN.COLORS = {
+    { hex = "#FF0000", name = "Red" },
+    { hex = "#FF8000", name = "Orange" },
+    { hex = "#FFFF00", name = "Yellow" },
+    { hex = "#80FF00", name = "Lime Green" },
+    { hex = "#00FF00", name = "Green" },
+    { hex = "#00FF80", name = "Spring Green" },
+    { hex = "#00FFFF", name = "Cyan" },
+    { hex = "#0080FF", name = "Dodge Blue" },
+    { hex = "#0000FF", name = "Blue" },
+    { hex = "#8000FF", name = "Purple" },
+    { hex = "#FF00FF", name = "Violet" },
+    { hex = "#FF0080", name = "Magenta" },
+    { hex = "#FF8888", name = "Coral" },
+    { hex = "#FFCC88", name = "Light Salmon" },
+    { hex = "#FFFF88", name = "Pale Yellow" },
+    { hex = "#CCFF88", name = "Pale Green" },
+    { hex = "#88FF88", name = "Pale Turquoise" },
+    { hex = "#88FFCC", name = "Aquamarine" },
+    { hex = "#88FFFF", name = "Light Cyan" },
+    { hex = "#88CCFF", name = "Sky Blue" },
+    { hex = "#8888FF", name = "Slate Blue" },
+    { hex = "#CC88FF", name = "Medium Purple" },
+    { hex = "#FF88FF", name = "Orchid" },
+    { hex = "#FF88CC", name = "Light Pink" },
+    { hex = "#FFBBBB", name = "Light Salmon Pink" },
+    { hex = "#FFDDBB", name = "Peach" },
+    { hex = "#FFFFBB", name = "Pale Yellow (Soft)" },
+    { hex = "#DDFFBB", name = "Pale Green (Soft)" },
+    { hex = "#BBFFBB", name = "Pale Turquoise (Soft)" },
+    { hex = "#BBFFDD", name = "Light Sea Green" },
+    { hex = "#BBFFFF", name = "Light Cyan (Soft)" },
+    { hex = "#BBDDFF", name = "Light Sky Blue" },
+    { hex = "#BBBBFF", name = "Light Steel Blue" },
+    { hex = "#DDBBFF", name = "Lavender" },
+    { hex = "#FFBBFF", name = "Light Pink (Soft)" },
+    { hex = "#FFBBDD", name = "Misty Rose" },
+    { hex = "#AA5555", name = "Indian Red" },
+    { hex = "#AA7755", name = "Copper" },
+    { hex = "#AAAA55", name = "Olive Drab" },
+    { hex = "#77AA55", name = "Dark Olive Green" },
+    { hex = "#55AA55", name = "Forest Green" },
+    { hex = "#55AA77", name = "Cadet Blue" },
+    { hex = "#55AAAA", name = "Medium Aquamarine" },
+    { hex = "#5577AA", name = "Light Slate Gray" },
+    { hex = "#5555AA", name = "Medium Slate Blue" },
+    { hex = "#7755AA", name = "Slate Blue (Deep)" },
+    { hex = "#AA55AA", name = "Medium Orchid" },
+    { hex = "#AA5577", name = "Rose" },
 }
 
 function FN:InRestrictiveEnvironment()
@@ -33,39 +73,8 @@ function FN:InRestrictiveEnvironment()
     return self.restricted.inRaidEncounter or self.restricted.inChallengeRun
 end
 
-function FN:IsProgrammaticChatAllowed()
-    if self:InRestrictiveEnvironment() then
-        return false
-    end
-
-    if not IsInInstance then
-        return true
-    end
-
-    local ok, inInstance = pcall(IsInInstance)
-    if ok and inInstance then
-        return false
-    end
-
-    return true
-end
-
 function FN:GetChallengeModeActiveNow()
-    if C_ChallengeMode and C_ChallengeMode.IsChallengeModeActive then
-        local ok, active = pcall(C_ChallengeMode.IsChallengeModeActive)
-        if ok then
-            return active and true or false
-        end
-    end
-
-    if IsChallengeModeActive then
-        local ok, active = pcall(IsChallengeModeActive)
-        if ok then
-            return active and true or false
-        end
-    end
-
-    return false
+    return C_ChallengeMode.IsChallengeModeActive() == true
 end
 
 function FN:ReconcileChallengeRestrictionState()
@@ -122,6 +131,10 @@ function FN:EnsureChallengeSelfHealTicker()
 
     self._challengeSelfHealTicker = C_Timer.NewTicker(self.CHALLENGE_SELF_HEAL_TICK_SECONDS, function()
         FN:ReconcileChallengeRestrictionState()
+        if not FN.restricted.inChallengeRun then
+            FN._challengeSelfHealTicker:Cancel()
+            FN._challengeSelfHealTicker = nil
+        end
     end)
 end
 
@@ -134,33 +147,10 @@ function FN:IsMythicPlusChallengeActive()
 end
 
 function FN:PassesCommonNonCombatRules()
-    self:ReconcileChallengeRestrictionState()
-
-    if InCombatLockdown and InCombatLockdown() then
-        return false
-    end
-
-    local playerInCombat = UnitAffectingCombat and UnitAffectingCombat("player")
-    if playerInCombat then
-        return false
-    end
-
-    if IsInInstance then
-        local inInstance, instanceType = IsInInstance()
-        if inInstance and instanceType == "raid" and playerInCombat then
-            return false
-        end
-    end
-
-    if self:InRestrictiveEnvironment() then
-        return false
-    end
-
-    if self:IsMythicPlusChallengeActive() then
-        return false
-    end
-
-    return true
+    return not InCombatLockdown()
+        and not UnitAffectingCombat("player")
+        and not self:InRestrictiveEnvironment()
+        and not self:IsMythicPlusChallengeActive()
 end
 
 function FN:ClampNumber(value, minValue, maxValue)
@@ -206,301 +196,111 @@ function FN:HandleRestrictionEvent(event, ...)
     end
 end
 
-function FN:NormalizeVoicePackActor(value)
-    local actor = string.lower(tostring(value or self.VOICE_PACK_DEFAULT or "xalatath"))
-    if self.VOICE_PACK_ACTORS and self.VOICE_PACK_ACTORS[actor] then
-        return actor
+local restrictionFrame = CreateFrame("Frame")
+for _, event in ipairs({
+    "ENCOUNTER_START", "ENCOUNTER_END",
+    "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_RESET",
+}) do
+    restrictionFrame:RegisterEvent(event)
+end
+restrictionFrame:SetScript("OnEvent", function(_, event)
+    FN:HandleRestrictionEvent(event)
+end)
+
+-- Reads "#RRGGBB" or "#RRGGBBAA" and returns red, green, blue and alpha from 0 to 1.
+function FN:HexToRGB(hex, fallback)
+    local text = tostring(hex or ""):gsub("%s+", ""):gsub("^#", "")
+    if not text:match("^%x+$") or (#text ~= 6 and #text ~= 8) then
+        text = tostring(fallback or "#FFFFFF"):gsub("^#", "")
     end
-    return self.VOICE_PACK_DEFAULT or "xalatath"
-end
-
-function FN:GetVoicePackOptionsData()
-    if not Settings or not Settings.CreateControlTextContainer then
-        return nil
+    local function channel(index)
+        return (tonumber(text:sub(index, index + 1), 16) or 255) / 255
     end
-
-    local c = Settings.CreateControlTextContainer()
-    local orderedActors = { "cortana", "hazel", "ion", "jimmy", "khadgar", "liadrin", "magni", "xalatath" }
-    for _, actor in ipairs(orderedActors) do
-        local label = (self.VOICE_PACK_ACTORS and self.VOICE_PACK_ACTORS[actor]) or actor
-        c:Add(actor, label)
-    end
-    return c:GetData()
+    return channel(1), channel(3), channel(5), channel(7)
 end
 
-function FN:GetSharedVoicePackActor()
-    local actor = NX and NX.DB and NX.DB.settings and NX.DB.settings.voicePack and NX.DB.settings.voicePack.actor
-    return self:NormalizeVoicePackActor(actor)
-end
-
-function FN:SetSharedVoicePackActor(actor)
-    local normalized = self:NormalizeVoicePackActor(actor)
-    if not NX or not NX.DB then
-        return normalized
-    end
-
-    NX.DB.settings = NX.DB.settings or {}
-    NX.DB.settings.voicePack = NX.DB.settings.voicePack or {}
-    NX.DB.settings.voicePack.actor = normalized
-    return normalized
-end
-
-function FN:GetVoicePackSoundPath(actor, filename, addonName)
-    local soundFile = tostring(filename or "")
-    if soundFile == "" then
-        return nil
-    end
-
-    local safeActor = self:NormalizeVoicePackActor(actor)
-    local safeAddon = tostring(addonName or (NX and NX.name) or "Nexus")
-
-    return string.format("Interface\\AddOns\\%s\\media\\voices\\%s\\%s", safeAddon, safeActor, soundFile)
-end
-
-function FN:GetVoicePackSoundPaths(actor, filename, addonName)
-    local path = self:GetVoicePackSoundPath(actor, filename, addonName)
-    return path and { path } or nil
-end
-
-function FN:IsKeystoneFrameVisible()
-    return ChallengesKeystoneFrame and ChallengesKeystoneFrame:IsShown()
-end
-
-function FN:IsInDungeonInstance()
-    local inInstance, instanceType = IsInInstance()
-    return inInstance and instanceType == "party"
-end
-
-function FN:MarkerIcon(marker, size)
-    if not marker then return "" end
-    size = size or 14
-    return string.format("|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_%d:%d:%d:0:0|t", marker, size, size)
-end
-
-function FN:GetPlayerBestMapID()
-    if not C_Map or not C_Map.GetBestMapForUnit then return nil end
-    return C_Map.GetBestMapForUnit("player")
-end
-
-function FN:DeriveCurrentChallengeModeIDFromPlayerMap()
-    if not C_ChallengeMode or not C_ChallengeMode.GetMapTable or not C_ChallengeMode.GetMapUIInfo then
-        return nil
-    end
-
-    local playerMapID = self:GetPlayerBestMapID()
-    if not playerMapID then return nil end
-
-    local tbl = C_ChallengeMode.GetMapTable()
-    if type(tbl) ~= "table" then return nil end
-
-    for _, challengeModeID in ipairs(tbl) do
-        local _, _, _, _, _, mapID = C_ChallengeMode.GetMapUIInfo(challengeModeID)
-        if mapID and mapID == playerMapID then
-            return challengeModeID
+-- Runs a handler one frame after Blizzard shows the named dialog.
+local dialogHandlers = {}
+local dialogsHooked
+function FN:OnDialogShown(which, handler)
+    dialogHandlers[which] = handler
+    if dialogsHooked then return end
+    dialogsHooked = true
+    for index = 1, 4 do
+        local dialog = _G["StaticPopup" .. index]
+        if dialog then
+            dialog:HookScript("OnShow", function(self)
+                local shown = self.which
+                local run = dialogHandlers[shown]
+                if not run then return end
+                C_Timer.After(0, function()
+                    if self:IsShown() and self.which == shown then run(self) end
+                end)
+            end)
         end
     end
-
-    return nil
 end
 
-function FN:GetOwnedKeystoneChallengeModeID()
-    if not C_MythicPlus or not C_MythicPlus.GetOwnedKeystoneChallengeMapID then return nil end
-    return C_MythicPlus.GetOwnedKeystoneChallengeMapID()
+-- Runs a callback once a load-on-demand Blizzard addon is available.
+local addonFrame
+local addonWaiters = {}
+function FN:OnAddOnLoaded(addon, callback)
+    if C_AddOns.IsAddOnLoaded(addon) then return callback() end
+    addonWaiters[addon] = addonWaiters[addon] or {}
+    table.insert(addonWaiters[addon], callback)
+    if not addonFrame then
+        addonFrame = CreateFrame("Frame")
+        addonFrame:SetScript("OnEvent", function(frame, _, name)
+            local waiting = addonWaiters[name]
+            if not waiting then return end
+            addonWaiters[name] = nil
+            if not next(addonWaiters) then frame:UnregisterAllEvents() end
+            for _, run in ipairs(waiting) do run() end
+        end)
+    end
+    addonFrame:RegisterEvent("ADDON_LOADED")
 end
 
-function FN:KeystoneMatchesCurrentDungeon()
-    if not self:IsInDungeonInstance() then return false end
+-- Listing and sorting every shared font is slow, so keep the result until a font is added.
+local fontEntries, fontPaths
+local watchingFonts
 
-    local owned = self:GetOwnedKeystoneChallengeModeID()
-    if not owned then return false end
+local function buildFontList()
+    local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
+    if LSM and not watchingFonts then
+        watchingFonts = true
+        LSM.RegisterCallback(FN, "LibSharedMedia_Registered", function(_, mediaType)
+            if mediaType == "font" then fontEntries, fontPaths = nil, nil end
+        end)
+    end
 
-    local current = self:DeriveCurrentChallengeModeIDFromPlayerMap()
-    if not current then return false end
-
-    return owned == current
-end
-
-function FN:FindKeystoneInBags(itemIDs)
-    if type(itemIDs) ~= "table" then return nil end
-    for _, itemID in ipairs(itemIDs) do
-        local c = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, false) or 0
-        if c and c > 0 then
-            return itemID
+    fontEntries = { { path = FN.DEFAULT_FONT_PATH, name = FN.DEFAULT_FONT_NAME } }
+    fontPaths = { [FN.DEFAULT_FONT_PATH] = true }
+    if not LSM then return end
+    for _, name in ipairs(LSM:List("font")) do
+        local path = LSM:Fetch("font", name)
+        if type(path) == "string" and path ~= "" and not fontPaths[path] then
+            fontPaths[path] = true
+            fontEntries[#fontEntries + 1] = { path = path, name = name }
         end
     end
-    return nil
-end
-
-function FN:GetCVarValue(name)
-    if type(name) ~= "string" or name == "" then
-        return nil
-    end
-
-    if C_CVar and C_CVar.GetCVar then
-        local ok, value = pcall(C_CVar.GetCVar, name)
-        if ok then
-            return value
-        end
-    end
-
-    return nil
-end
-
-function FN:SetCVarValue(name, value)
-    if type(name) ~= "string" or name == "" or value == nil then
-        return
-    end
-
-    if type(value) == "boolean" then
-        value = value and "1" or "0"
-    end
-
-    value = tostring(value)
-
-    local current = self:GetCVarValue(name)
-    if current == value then
-        return
-    end
-
-    if C_CVar and C_CVar.SetCVar then
-        pcall(C_CVar.SetCVar, name, value)
-    end
-end
-
-function FN:GetCVarBool(name, fallback)
-    local value = self:GetCVarValue(name)
-    if value == nil then
-        return fallback and true or false
-    end
-
-    if type(value) == "boolean" then
-        return value
-    end
-
-    local s = tostring(value)
-    if s == "1" or s == "true" then
-        return true
-    end
-    if s == "0" or s == "false" then
-        return false
-    end
-
-    return fallback and true or false
-end
-
-function FN:SetCVarBool(name, enabled)
-    self:SetCVarValue(name, enabled and "1" or "0")
 end
 
 function FN:GetAvailableFontEntries()
-    local entries = {}
-    local seenPath = {}
-
-    local defaultPath = self.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
-    local defaultName = self.DEFAULT_FONT_NAME or "FrizQT"
-
-    seenPath[defaultPath] = true
-    entries[#entries + 1] = { path = defaultPath, name = defaultName }
-
-    local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
-    if LSM and LSM.List and LSM.Fetch then
-        local names = LSM:List("font")
-        if type(names) == "table" then
-            table.sort(names)
-            for _, name in ipairs(names) do
-                local path = LSM:Fetch("font", name)
-                if type(path) == "string" and path ~= "" and not seenPath[path] then
-                    seenPath[path] = true
-                    entries[#entries + 1] = { path = path, name = name }
-                end
-            end
-        end
-    end
-
-    return entries
-end
-
-function FN:GetAddonFontOptionsData()
-    if not Settings or not Settings.CreateControlTextContainer then
-        return nil
-    end
-
-    local c = Settings.CreateControlTextContainer()
-    for _, e in ipairs(self:GetAvailableFontEntries()) do
-        c:Add(e.path, e.name)
-    end
-    return c:GetData()
-end
-
-function FN:IsFontPathAvailable(path)
-    if type(path) ~= "string" or path == "" then
-        return false
-    end
-
-    for _, e in ipairs(self:GetAvailableFontEntries()) do
-        if e.path == path then
-            return true
-        end
-    end
-
-    return false
+    if not fontEntries then buildFontList() end
+    return fontEntries
 end
 
 function FN:GetAddonFontPath()
-    local defaultPath = self.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
-    local selected
-
-    if NX and NX.DB and NX.DB.media and NX.DB.media.fonts then
-        selected = NX.DB.media.fonts.addonFontPath
-    end
-
-    if type(selected) ~= "string" or selected == "" then
-        return defaultPath
-    end
-
-    if self:IsFontPathAvailable(selected) then
-        return selected
-    end
-
-    return defaultPath
+    if not fontPaths then buildFontList() end
+    local selected = NX.DB and NX.DB.media.fonts.addonFontPath
+    return fontPaths[selected or ""] and selected or self.DEFAULT_FONT_PATH
 end
 
-function FN:SetAddonFontPath(path)
-    if not NX or not NX.DB then
-        return self.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
-    end
-
-    NX.DB.media = NX.DB.media or {}
-    NX.DB.media.fonts = NX.DB.media.fonts or {}
-
-    local selected = path
-    if not self:IsFontPathAvailable(selected) then
-        selected = self.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
-    end
-
-    NX.DB.media.fonts.addonFontPath = selected
-    return selected
-end
-
-function FN:ApplyAddonFont(fontObject, fontSize, fontFlags, preferredPath)
-    if not fontObject or not fontObject.SetFont then
-        return false
-    end
-
+function FN:ApplyAddonFont(fontObject, fontSize, fontFlags)
     local size = math.max(1, math.floor(tonumber(fontSize) or 12))
-    local flags = fontFlags
-    local defaultPath = self.DEFAULT_FONT_PATH or "Fonts\\FRIZQT__.TTF"
-    local selectedPath = preferredPath or self:GetAddonFontPath()
-
-    if type(selectedPath) ~= "string" or selectedPath == "" then
-        selectedPath = defaultPath
-    end
-
-    if fontObject:SetFont(selectedPath, size, flags) then
-        return true
-    end
-
-    return fontObject:SetFont(defaultPath, size, flags)
+    return fontObject:SetFont(self:GetAddonFontPath(), size, fontFlags)
+        or fontObject:SetFont(self.DEFAULT_FONT_PATH, size, fontFlags)
 end
 
 function FN:ClampAnchorSize(width, height, minWidth, minHeight)
@@ -523,14 +323,6 @@ function FN:ClampAnchorSize(width, height, minWidth, minHeight)
     return w, h
 end
 
-function FN:RoundToNearestPixel(value)
-    local n = tonumber(value) or 0
-    if n >= 0 then
-        return math.floor(n + 0.5)
-    end
-    return math.ceil(n - 0.5)
-end
-
 function FN:SetAnchorSize(frame, width, height, minWidth, minHeight)
     local w, h = self:ClampAnchorSize(width, height, minWidth, minHeight)
     if frame and frame.SetSize then
@@ -549,262 +341,59 @@ function FN:CreateAnchorFrame(parent, width, height, minWidth, minHeight)
     return frame
 end
 
-function FN:CreateLockOnClickHandler(target, suppressPrint)
-    if type(target) ~= "table" then
-        return nil
+-- A large on-screen message that can be moved in the layout editor and can flash.
+function FN:CreateTextAlert(width, height)
+    local alert = CreateFrame("Frame", nil, UIParent)
+    alert:SetSize(width, height)
+    alert:Hide()
+
+    local text = alert:CreateFontString(nil, "OVERLAY")
+    text:SetPoint("CENTER")
+    text:SetWidth(width)
+    text:SetJustifyH("CENTER")
+    text:SetJustifyV("MIDDLE")
+    alert.text = text
+
+    local flash = text:CreateAnimationGroup()
+    flash:SetLooping("BOUNCE")
+    local fade = flash:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0.2)
+    fade:SetDuration(0.5)
+
+    local styleVersion = 0
+    function alert:SetStyle(size, color, align)
+        styleVersion = styleVersion + 1
+        local version, tries = styleVersion, 0
+        -- A custom font can fail until the client has loaded it.
+        local function applyFont()
+            if version ~= styleVersion then return end
+            if text:SetFont(FN:GetAddonFontPath(), size, "OUTLINE") then return end
+            text:SetFont(FN.DEFAULT_FONT_PATH, size, "OUTLINE")
+            tries = tries + 1
+            if tries < 5 then C_Timer.After(0, applyFont) end
+        end
+        applyFont()
+        text:SetJustifyH(align or "CENTER")
+        local r, g, b = FN:HexToRGB(color)
+        text:SetTextColor(r, g, b)
     end
 
-    return function()
-        if target.SetPositionUnlocked then
-            target:SetPositionUnlocked(false, suppressPrint)
+    function alert:Display(message, flashing)
+        text:SetText(message)
+        self:Show()
+        if flashing then
+            if not flash:IsPlaying() then flash:Play() end
+        else
+            flash:Stop()
+            text:SetAlpha(1)
         end
     end
+
+    function alert:Dismiss()
+        flash:Stop()
+        self:Hide()
+    end
+
+    return alert
 end
-
-function FN:CreateAnchorController(opts)
-    if type(opts) ~= "table" then
-        return nil
-    end
-
-    local parent = opts.parent
-    local moveFrame = opts.moveFrame or parent
-    if not parent or not moveFrame then
-        return nil
-    end
-
-    local nudgeStep = math.max(1, math.floor(tonumber(opts.nudgeStep) or 1))
-    local extraPadding = math.floor(tonumber(opts.extraVerticalPadding) or 0)
-    local labelFontSize = math.max(8, math.floor(tonumber(opts.labelFontSize) or 14))
-
-    local function isBlocked()
-        if opts.isBlocked and opts.isBlocked() then
-            return true
-        end
-        if InCombatLockdown and InCombatLockdown() then
-            return true
-        end
-        return false
-    end
-
-    local function isMoveEnabled()
-        if opts.isMoveEnabled then
-            return opts.isMoveEnabled() and true or false
-        end
-        return true
-    end
-
-    local function getOffsets()
-        if opts.getOffsets then
-            local x, y = opts.getOffsets()
-            return FN:RoundToNearestPixel(x), FN:RoundToNearestPixel(y)
-        end
-        return 0, 0
-    end
-
-    local function setOffsets(x, y)
-        if opts.setOffsets then
-            opts.setOffsets(FN:RoundToNearestPixel(x), FN:RoundToNearestPixel(y))
-        end
-    end
-
-    local controller = CreateFrame("Frame", nil, parent)
-    controller:SetFrameStrata("HIGH")
-    controller:SetPoint("TOPLEFT", parent, "TOPLEFT", -10, 10 + extraPadding)
-    controller:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 10, -10 - extraPadding)
-    controller:EnableMouse(true)
-    controller:SetMovable(false)
-
-    controller.BG = controller:CreateTexture(nil, "BACKGROUND")
-    controller.BG:SetAllPoints()
-    controller.BG:SetColorTexture(0.1, 0.6, 1.0, 0.16)
-
-    controller.Top = controller:CreateTexture(nil, "BORDER")
-    controller.Top:SetColorTexture(0.2, 0.8, 1.0, 0.95)
-    controller.Top:SetPoint("TOPLEFT", controller, "TOPLEFT", 0, 0)
-    controller.Top:SetPoint("TOPRIGHT", controller, "TOPRIGHT", 0, 0)
-    controller.Top:SetHeight(1)
-
-    controller.Bottom = controller:CreateTexture(nil, "BORDER")
-    controller.Bottom:SetColorTexture(0.2, 0.8, 1.0, 0.95)
-    controller.Bottom:SetPoint("BOTTOMLEFT", controller, "BOTTOMLEFT", 0, 0)
-    controller.Bottom:SetPoint("BOTTOMRIGHT", controller, "BOTTOMRIGHT", 0, 0)
-    controller.Bottom:SetHeight(1)
-
-    controller.Left = controller:CreateTexture(nil, "BORDER")
-    controller.Left:SetColorTexture(0.2, 0.8, 1.0, 0.95)
-    controller.Left:SetPoint("TOPLEFT", controller, "TOPLEFT", 0, 0)
-    controller.Left:SetPoint("BOTTOMLEFT", controller, "BOTTOMLEFT", 0, 0)
-    controller.Left:SetWidth(1)
-
-    controller.Right = controller:CreateTexture(nil, "BORDER")
-    controller.Right:SetColorTexture(0.2, 0.8, 1.0, 0.95)
-    controller.Right:SetPoint("TOPRIGHT", controller, "TOPRIGHT", 0, 0)
-    controller.Right:SetPoint("BOTTOMRIGHT", controller, "BOTTOMRIGHT", 0, 0)
-    controller.Right:SetWidth(1)
-
-    controller.CoordLabel = controller:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    controller.CoordLabel:SetPoint("TOP", controller, "TOP", 0, -4)
-    controller.CoordLabel:SetTextColor(0.85, 0.98, 1.0, 1)
-    self:ApplyAddonFont(controller.CoordLabel, labelFontSize, "OUTLINE")
-
-    controller.NameLabel = controller:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    controller.NameLabel:SetPoint("BOTTOM", controller, "BOTTOM", 0, 4)
-    controller.NameLabel:SetTextColor(0.75, 0.95, 1.0, 1)
-    self:ApplyAddonFont(controller.NameLabel, labelFontSize, "OUTLINE")
-
-    local function createArrowButton(arrowText, onClicked)
-        local button = CreateFrame("Button", nil, controller, "UIPanelButtonTemplate")
-        button:SetSize(22, 22)
-        button:SetFrameLevel(controller:GetFrameLevel() + 5)
-        button:SetText(arrowText or "")
-
-        if button.SetPropagateMouseClicks then
-            button:SetPropagateMouseClicks(false)
-        end
-        button:RegisterForClicks("LeftButtonUp")
-        button:SetScript("OnClick", function(_, mouseButton)
-            if mouseButton ~= "LeftButton" then
-                return
-            end
-            if onClicked then
-                onClicked()
-            end
-        end)
-        return button
-    end
-
-    local function nudge(dx, dy)
-        if isBlocked() or not isMoveEnabled() then
-            return
-        end
-        local x, y = getOffsets()
-        setOffsets(x + (dx or 0), y + (dy or 0))
-        controller:UpdateReadout()
-    end
-
-    controller.UpButton = createArrowButton("^", function() nudge(0, nudgeStep) end)
-    controller.UpButton:SetPoint("LEFT", controller, "RIGHT", 6, 14)
-    controller.DownButton = createArrowButton("v", function() nudge(0, -nudgeStep) end)
-    controller.DownButton:SetPoint("LEFT", controller, "RIGHT", 6, -14)
-    controller.LeftButton = createArrowButton("<", function() nudge(-nudgeStep, 0) end)
-    controller.LeftButton:SetPoint("TOP", controller, "BOTTOM", -16, -6)
-    controller.RightButton = createArrowButton(">", function() nudge(nudgeStep, 0) end)
-    controller.RightButton:SetPoint("TOP", controller, "BOTTOM", 16, -6)
-
-    controller.AlignVerticalButton = CreateFrame("Button", nil, controller, "UIPanelButtonTemplate")
-    controller.AlignVerticalButton:SetSize(110, 20)
-    controller.AlignVerticalButton:SetPoint("TOPLEFT", controller, "TOPLEFT", 4, -4)
-    controller.AlignVerticalButton:SetText("Center Vertically")
-    if controller.AlignVerticalButton.SetPropagateMouseClicks then
-        controller.AlignVerticalButton:SetPropagateMouseClicks(false)
-    end
-    controller.AlignVerticalButton:SetScript("OnClick", function()
-        if isBlocked() or not isMoveEnabled() then
-            return
-        end
-        local x = getOffsets()
-        setOffsets(x, 0)
-        controller:UpdateReadout()
-    end)
-
-    controller.AlignHorizontalButton = CreateFrame("Button", nil, controller, "UIPanelButtonTemplate")
-    controller.AlignHorizontalButton:SetSize(120, 20)
-    controller.AlignHorizontalButton:SetPoint("TOPRIGHT", controller, "TOPRIGHT", -4, -4)
-    controller.AlignHorizontalButton:SetText("Center Horizontally")
-    if controller.AlignHorizontalButton.SetPropagateMouseClicks then
-        controller.AlignHorizontalButton:SetPropagateMouseClicks(false)
-    end
-    controller.AlignHorizontalButton:SetScript("OnClick", function()
-        if isBlocked() or not isMoveEnabled() then
-            return
-        end
-        local _, y = getOffsets()
-        setOffsets(0, y)
-        controller:UpdateReadout()
-    end)
-
-    controller.LockButton = CreateFrame("Button", nil, controller, "UIPanelButtonTemplate")
-    controller.LockButton:SetSize(56, 20)
-    controller.LockButton:SetPoint("BOTTOMLEFT", controller, "BOTTOMLEFT", 4, 4)
-    controller.LockButton:SetText("Lock")
-    if controller.LockButton.SetPropagateMouseClicks then
-        controller.LockButton:SetPropagateMouseClicks(false)
-    end
-    controller.LockButton:SetScript("OnClick", function()
-        if isBlocked() then
-            return
-        end
-        if opts.onLock then
-            opts.onLock(controller)
-        end
-    end)
-
-    function controller:RefreshFonts()
-        if self.CoordLabel then
-            FN:ApplyAddonFont(self.CoordLabel, labelFontSize, "OUTLINE")
-        end
-        if self.NameLabel then
-            FN:ApplyAddonFont(self.NameLabel, labelFontSize, "OUTLINE")
-        end
-    end
-
-    function controller:SetElementName(name)
-        self._elementName = tostring(name or "Element")
-        self:UpdateReadout()
-    end
-
-    function controller:UpdateReadout()
-        local x, y = getOffsets()
-        if self.CoordLabel then
-            self.CoordLabel:SetText(string.format("%d, %d", x, y))
-        end
-        if self.NameLabel then
-            self.NameLabel:SetText(self._elementName or "Element")
-        end
-    end
-
-    controller.DragSurface = CreateFrame("Frame", nil, controller)
-    controller.DragSurface:SetPoint("TOPLEFT", controller, "TOPLEFT", 2, -24)
-    controller.DragSurface:SetPoint("BOTTOMRIGHT", controller, "BOTTOMRIGHT", -2, 24)
-    controller.DragSurface:EnableMouse(true)
-    controller.DragSurface:RegisterForDrag("LeftButton")
-
-    controller.DragSurface:SetScript("OnDragStart", function()
-        if isBlocked() or not isMoveEnabled() then
-            return
-        end
-        moveFrame:SetMovable(true)
-        moveFrame:StartMoving()
-        controller._isDragging = true
-        controller:SetScript("OnUpdate", function()
-            controller:UpdateReadout()
-        end)
-    end)
-
-    controller.DragSurface:SetScript("OnDragStop", function()
-        if not controller._isDragging then
-            return
-        end
-        controller._isDragging = false
-        moveFrame:StopMovingOrSizing()
-        moveFrame:SetMovable(false)
-        controller:SetScript("OnUpdate", nil)
-        if opts.onDragStop then
-            opts.onDragStop(controller)
-        end
-        controller:UpdateReadout()
-    end)
-
-    controller:SetScript("OnHide", function()
-        controller._isDragging = false
-        moveFrame:StopMovingOrSizing()
-        moveFrame:SetMovable(false)
-        controller:SetScript("OnUpdate", nil)
-    end)
-
-    controller:SetElementName(opts.elementName or "Element")
-    controller:RefreshFonts()
-    controller:UpdateReadout()
-    return controller
-end
-

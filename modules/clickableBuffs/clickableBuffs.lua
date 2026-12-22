@@ -1,436 +1,430 @@
-﻿local NX = Nexus
+local NX = Nexus
 NX.ClickableBuffs = NX.ClickableBuffs or {}
 local CB = NX.ClickableBuffs
 local FN = NX.Functions
 
-local DEFAULT_BUTTON_SIZE = 48
-local DEFAULT_TEXT_SIZE = 18
-local DEFAULT_ICON_ZOOM_PCT = 15
+-- EllesmereUI AuraBuff Reminders' detection/action model, adapted to
+-- Nexus's existing tracked-buff set and out-of-combat display contract.
+
 local BUTTON_SPACING = 4
 local MAX_PER_ROW = 12
-local DEFAULT_ANCHOR_X = 0
-local DEFAULT_ANCHOR_Y = 0
 local TEXT_PADDING = 5
 local ICON_BORDER_SIZE = 1
-local ANCHOR_STEP_PX = 1
-local ANCHOR_EXTRA_VERTICAL_PADDING = 20
-local ANCHOR_LABEL_FONT_SIZE = 16
-local REFRESH_DEBOUNCE_SECONDS = 0.2
+local AURA_SCAN_LIMIT = 255
+local REFRESH_THROTTLE_SECONDS = 0.5
 
-CB.Anchor = CB.Anchor or nil
-CB.DragHandle = CB.DragHandle or nil
-CB.Buttons = CB.Buttons or {}
-CB.pendingRefresh = CB.pendingRefresh or false
-CB.refreshScheduled = CB.refreshScheduled or false
-CB.AnchorDisplayName = CB.AnchorDisplayName or "Clickable Buffs"
+local isSecretValue = issecretvalue or function()
+    return false
+end
 
-CB.tracked_spells_items = {
-    { spellID = 462854, spellName = "Skyfury", text = "Skyfury", buff = true },
+CB.Buttons = {}
+CB.AnchorDisplayName = "Clickable Buffs"
+CB.lastRefreshTime = 0
+CB.bagCountsDirty = true
+
+local function config()
+    return NX.DB.interface.clickableBuffs
+end
+
+-- EllesmereUI's raid-buff model: cast spell and applied aura IDs are kept
+-- separate, including alternate talent variants of the same group buff.
+local RAID_BUFFS = {
+    { key = "motw", class = "DRUID", spellID = 1126, spellName = "Mark of the Wild", text = "MotW", auraIDs = { 1126, 432661 } },
+    { key = "battle_shout", class = "WARRIOR", spellID = 6673, spellName = "Battle Shout", text = "Battle\nShout", auraIDs = { 6673 }, benefit = "attackPower" },
+    { key = "fortitude", class = "PRIEST", spellID = 21562, spellName = "Power Word: Fortitude", text = "Fort", auraIDs = { 21562 } },
+    { key = "intellect", class = "MAGE", spellID = 1459, spellName = "Arcane Intellect", text = "Arcane\nIntellect", auraIDs = { 1459, 432778 }, benefit = "intellect" },
     {
+        key = "bronze",
+        class = "EVOKER",
         spellID = 364342,
         spellName = "Blessing of the Bronze",
         text = "Bronze",
-        buff = true,
-        altSpellIDs = {
-            381732,
-            381741,
-            381746,
-            381748,
-            381749,
-            381750,
-            381751,
-            381752,
-            381753,
-            381754,
-            381756,
-            381757,
-            381758,
-        },
+        auraIDs = { 381732, 381741, 381746, 381748, 381749, 381750, 381751, 381752, 381753, 381754, 381756, 381757, 381758 },
     },
-    { spellID = 1126, spellName = "Mark of the Wild", text = "MotW", buff = true },
-    { spellID = 1459, spellName = "Arcane Intellect", text = "Arcane\nIntellect", buff = true },
-    { spellID = 21562, spellName = "Power Word: Fortitude", text = "Fort", buff = true },
-    { spellID = 6673, spellName = "Battle Shout", text = "Battle\nShout", buff = true },
-    { spellID = 465, spellName = "Devotion Aura", text = "Devotion\nAura", buff = true, auraGroup = "PALADIN_AURA" },
-    { spellID = 317920, spellName = "Concentration Aura", text = "Concentration\nAura", buff = true, auraGroup = "PALADIN_AURA" },
-
-    { spellID = 318038, spellName = "Flametongue Weapon", text = "Flametongue\nWeapon", imbue = true, preferredHand = "OFF" },
-    { spellID = 33757, spellName = "Windfury Weapon", text = "Windfury\nWeapon", imbue = true, preferredHand = "MAIN" },
-
-    { spellID = 394328, spellName = "Amplifying Poison", text = "Amplifying\nPoison", poison = true, lethal = true },
-    { spellID = 5763, spellName = "Mind-numbing Poison", text = "Numbing\nPoison", poison = true, lethal = true },
-    { spellID = 2823, spellName = "Deadly Poison", text = "Deadly\nPoison", poison = true, lethal = true },
-    { spellID = 315584, spellName = "Instant Poison", text = "Instant\nPoison", poison = true, lethal = true },
-    { spellID = 8679, spellName = "Wound Poison", text = "Wound\nPoison", poison = true, lethal = true },
-
-    { spellID = 5761, spellName = "Numbing Poison", text = "Numbing\nPoison", poison = true, lethal = false },
-    { spellID = 381637, spellName = "Atrophic Poison", text = "Atrophic\nPoison", poison = true, lethal = false },
-    { spellID = 3408, spellName = "Crippling Poison", text = "Crippling\nPoison", poison = true, lethal = false },
-
-    { spellID = 433568, spellName = "Rite of Sanctification", text = "Sanctification", imbue = true, preferredHand = "MAIN" },
-    { spellID = 433583, spellName = "Rite of Adjuration", text = "Adjuration", imbue = true, preferredHand = "MAIN" },
-
-    { itemID = 241313, spellID = 1239755, spellName = "Haranir Phial of Ingenuity", text = "Ingenuity", flask = true },
-    { itemID = 241317, spellID = 1236763, spellName = "Haranir Phial of Perception", text = "Perception", flask = true },
-    { itemID = 241311, spellID = 1236767, spellName = "Haranir Phial of Finesse", text = "Finesse", flask = true },
-    { itemID = 241325, spellID = 1235110, spellName = "Flask of the Blood Knights", text = "Haste", flask = true },
-    { itemID = 241323, spellID = 1235108, spellName = "Flask of the Magisters", text = "Mastery", flask = true },
-    { itemID = 241327, spellID = 1235111, spellName = "Flask of the Shattered Sun", text = "Crit", flask = true },
-    { itemID = 241321, spellID = 1235057, spellName = "Flask of Thalassian Resistance", text = "Vers", flask = true },
-
-    { itemID = 242273, spellName = "Blooming Feast", text = "Stat", food = true },
-    { itemID = 255846, spellName = "Harandar Celebration", text = "Primary", food = true },
-    { itemID = 242272, spellName = "Quel'dorei Medley", text = "Stat", food = true },
-    { itemID = 255845, spellName = "Silvermoon Parade", text = "Primary", food = true },
-    { itemID = 242275, spellName = "Royal Roast", text = "Primary", food = true },
-    { itemID = 255847, spellName = "Impossibly Royal Roast", text = "Primary", food = true },
-    { itemID = 255848, spellName = "Flora Frenzy", text = "Stat", food = true },
-    { itemID = 242274, spellName = "Champion's Bento", text = "Stat", food = true },
-    { itemID = 242745, spellName = "Hearty Blooming Feast", text = "Hearty\nStat", food = true },
-    { itemID = 266996, spellName = "Hearty Harandar Celebration", text = "Hearty\nPrimary", food = true },
-    { itemID = 242744, spellName = "Hearty Quel'dorei Medley", text = "Hearty\nStat", food = true },
-    { itemID = 266986, spellName = "Hearty Quel'dorei Medley", text = "Hearty\nStat", food = true },
-    { itemID = 266985, spellName = "Hearty Silvermoon Parade", text = "Hearty\nPrimary", food = true },
-    { itemID = 242747, spellName = "Hearty Royal Roast", text = "Hearty\nPrimary", food = true },
-    { itemID = 268679, spellName = "Hearty Impossibly Royal Roast", text = "Hearty\nPrimary", food = true },
-    { itemID = 267000, spellName = "Hearty Flora Frenzy", text = "Hearty\nStat", food = true },
-    { itemID = 268680, spellName = "Hearty Flora Frenzy", text = "Hearty\nStat", food = true },
-    { itemID = 242746, spellName = "Hearty Champion's Bento", text = "Hearty\nStat", food = true },
-
-    { itemID = 243733, spellName = "Thalassian Phoenix Oil", text = "Weapon\nBuff", oil = true },
-    { itemID = 243737, spellName = "Smuggler's Enchanted Edge", text = "Weapon\nBuff", oil = true },
-    { itemID = 243735, spellName = "Oil of Dawn", text = "Weapon\nBuff", oil = true },
-    { itemID = 237367, spellName = "Refulgent Weightstone", text = "Weapon\nBuff", oil = true },
-    { itemID = 237372, spellName = "Refulgent Razorstone", text = "Weapon\nBuff", oil = true },
-    { itemID = 237370, spellName = "Refulgent Whetstone", text = "Weapon\nBuff", oil = true },
-    { itemID = 222503, spellName = "Refulgent Whetstone", text = "Weapon\nBuff", oil = true },
+    { key = "skyfury", class = "SHAMAN", spellID = 462854, spellName = "Skyfury", text = "Skyfury", auraIDs = { 462854 } },
 }
 
-local function BuildPlayerAuraSnapshot()
-    if not (AuraUtil and AuraUtil.ForEachAura) then
-        return nil
+local PLAYER_AURAS = {
+    {
+        key = "devotion_aura",
+        class = "PALADIN",
+        spellID = 465,
+        spellName = "Devotion Aura",
+        text = "Devotion\nAura",
+        auraIDs = { 465, 32223, 317920 },
+        instanceAuraIDs = { 465 },
+    },
+}
+
+local SHAMAN_IMBUES = {
+    { spellID = 318038, spellName = "Flametongue Weapon", text = "Flametongue\nWeapon", enchantIDs = { 5400 } },
+    { spellID = 33757, spellName = "Windfury Weapon", text = "Windfury\nWeapon", enchantIDs = { 5401 } },
+}
+
+local PALADIN_RITES = {
+    { spellID = 433583, spellName = "Rite of Adjuration", text = "Adjuration", enchantIDs = { 7144 } },
+    { spellID = 433568, spellName = "Rite of Sanctification", text = "Sanctification", enchantIDs = { 7143 } },
+}
+
+local ROGUE_POISONS = {
+    { spellID = 2823, spellName = "Deadly Poison", text = "Deadly\nPoison", category = "lethal" },
+    { spellID = 381664, spellName = "Amplifying Poison", text = "Amplifying\nPoison", category = "lethal" },
+    { spellID = 315584, spellName = "Instant Poison", text = "Instant\nPoison", category = "lethal" },
+    { spellID = 8679, spellName = "Wound Poison", text = "Wound\nPoison", category = "lethal" },
+    { spellID = 5761, spellName = "Numbing Poison", text = "Numbing\nPoison", category = "nonlethal" },
+    { spellID = 381637, spellName = "Atrophic Poison", text = "Atrophic\nPoison", category = "nonlethal" },
+    { spellID = 3408, spellName = "Crippling Poison", text = "Crippling\nPoison", category = "nonlethal" },
+}
+
+local DRAGON_TEMPERED_BLADES_SPELL_ID = 381801
+
+local FLASKS = {
+    { spellID = 1239755, spellName = "Haranir Phial of Ingenuity", text = "Ingenuity", itemIDs = { 241313 } },
+    { spellID = 1236763, spellName = "Haranir Phial of Perception", text = "Perception", itemIDs = { 241317 } },
+    { spellID = 1236767, spellName = "Haranir Phial of Finesse", text = "Finesse", itemIDs = { 241311 } },
+    { spellID = 1235110, spellName = "Flask of the Blood Knights", text = "Haste", itemIDs = { 241324, 241325, 245931, 245930 } },
+    { spellID = 1235108, spellName = "Flask of the Magisters", text = "Mastery", itemIDs = { 241322, 241323, 245933, 245932 } },
+    { spellID = 1235111, spellName = "Flask of the Shattered Sun", text = "Crit", itemIDs = { 241326, 241327, 245929, 245928 } },
+    { spellID = 1235057, spellName = "Flask of Thalassian Resistance", text = "Vers", itemIDs = { 241320, 241321, 245926, 245927 } },
+}
+
+-- Every aura that counts as a flask, including older ones.
+local FLASK_AURA_IDS = {
+    1239355, 1235113, 1235114, 1235115, 1235116,
+    432473, 432021, 431974, 431973, 431972, 431971,
+}
+for _, flask in ipairs(FLASKS) do FLASK_AURA_IDS[#FLASK_AURA_IDS + 1] = flask.spellID end
+for _, poison in ipairs(ROGUE_POISONS) do poison.auraIDs = { poison.spellID } end
+
+local FOODS = {
+    { itemID = 242273, spellName = "Blooming Feast", text = "Stat" },
+    { itemID = 255846, spellName = "Harandar Celebration", text = "Primary" },
+    { itemID = 242272, spellName = "Quel'dorei Medley", text = "Stat" },
+    { itemID = 255845, spellName = "Silvermoon Parade", text = "Primary" },
+    { itemID = 242275, spellName = "Royal Roast", text = "Primary" },
+    { itemID = 255847, spellName = "Impossibly Royal Roast", text = "Primary" },
+    { itemID = 255848, spellName = "Flora Frenzy", text = "Stat" },
+    { itemID = 242274, spellName = "Champion's Bento", text = "Stat" },
+    { itemID = 242745, spellName = "Hearty Blooming Feast", text = "Hearty\nStat" },
+    { itemID = 266996, spellName = "Hearty Harandar Celebration", text = "Hearty\nPrimary" },
+    { itemID = 242744, spellName = "Hearty Quel'dorei Medley", text = "Hearty\nStat" },
+    { itemID = 266986, spellName = "Hearty Quel'dorei Medley", text = "Hearty\nStat" },
+    { itemID = 266985, spellName = "Hearty Silvermoon Parade", text = "Hearty\nPrimary" },
+    { itemID = 242747, spellName = "Hearty Royal Roast", text = "Hearty\nPrimary" },
+    { itemID = 268679, spellName = "Hearty Impossibly Royal Roast", text = "Hearty\nPrimary" },
+    { itemID = 267000, spellName = "Hearty Flora Frenzy", text = "Hearty\nStat" },
+    { itemID = 268680, spellName = "Hearty Flora Frenzy", text = "Hearty\nStat" },
+    { itemID = 242746, spellName = "Hearty Champion's Bento", text = "Hearty\nStat" },
+}
+
+local WEAPON_ENCHANT_ITEMS = {
+    { itemID = 237367, spellName = "Refulgent Weightstone", weaponType = "BLUNT" },
+    { itemID = 237369, spellName = "Refulgent Weightstone", weaponType = "BLUNT" },
+    { itemID = 237370, spellName = "Refulgent Whetstone", weaponType = "BLADED" },
+    { itemID = 237371, spellName = "Refulgent Whetstone", weaponType = "BLADED" },
+    { itemID = 237372, spellName = "Refulgent Razorstone", weaponType = "BLADED" },
+    { itemID = 257749, spellName = "Laced Zoomshots", weaponType = "RANGED" },
+    { itemID = 257750, spellName = "Laced Zoomshots", weaponType = "RANGED" },
+    { itemID = 257751, spellName = "Weighted Boomshots", weaponType = "RANGED" },
+    { itemID = 257752, spellName = "Weighted Boomshots", weaponType = "RANGED" },
+    { itemID = 243733, spellName = "Thalassian Phoenix Oil", weaponType = "NEUTRAL" },
+    { itemID = 243734, spellName = "Thalassian Phoenix Oil", weaponType = "NEUTRAL" },
+    { itemID = 243735, spellName = "Oil of Dawn", weaponType = "NEUTRAL" },
+    { itemID = 243736, spellName = "Oil of Dawn", weaponType = "NEUTRAL" },
+    { itemID = 243737, spellName = "Smuggler's Enchanted Edge", weaponType = "NEUTRAL" },
+    { itemID = 243738, spellName = "Smuggler's Enchanted Edge", weaponType = "NEUTRAL" },
+    { itemID = 222503, spellName = "Ironclaw Whetstone", weaponType = "BLADED" },
+}
+
+-- Kept as an array for compatibility with callers that inspected the original
+-- Nexus list; named collections expose the new category-aware model as well.
+CB.tracked_spells_items = {}
+for _, collection in ipairs({ RAID_BUFFS, PLAYER_AURAS, SHAMAN_IMBUES, PALADIN_RITES, ROGUE_POISONS, FLASKS, FOODS, WEAPON_ENCHANT_ITEMS }) do
+    for _, entry in ipairs(collection) do
+        CB.tracked_spells_items[#CB.tracked_spells_items + 1] = entry
     end
-
-    local snapshot = {
-        spellIDs = {},
-        names = {},
-    }
-
-    local ok = pcall(function()
-        AuraUtil.ForEachAura("player", "HELPFUL", nil, function(auraData, ...)
-            if type(auraData) ~= "table" then
-                local name = auraData
-                local spellID = select(9, ...)
-                if spellID then
-                    snapshot.spellIDs[spellID] = true
-                end
-                if name then
-                    snapshot.names[name] = true
-                end
-                return false
-            end
-            if auraData.spellId then
-                snapshot.spellIDs[auraData.spellId] = true
-            end
-            if auraData.name then
-                snapshot.names[auraData.name] = true
-            end
-            return false
-        end, true)
-    end)
-
-    if not ok then
-        return nil
-    end
-
-    return snapshot
 end
+CB.tracked_spells_items.raidBuffs = RAID_BUFFS
+CB.tracked_spells_items.playerAuras = PLAYER_AURAS
+CB.tracked_spells_items.shamanImbues = SHAMAN_IMBUES
+CB.tracked_spells_items.paladinRites = PALADIN_RITES
+CB.tracked_spells_items.roguePoisons = ROGUE_POISONS
+CB.tracked_spells_items.flasks = FLASKS
+CB.tracked_spells_items.foods = FOODS
+CB.tracked_spells_items.weaponEnchants = WEAPON_ENCHANT_ITEMS
 
-local function HasPlayerAuraBySpellID(spellID, snapshot)
-    if not spellID then
-        return false
-    end
-
-    if snapshot then
-        return snapshot.spellIDs[spellID] == true
-    end
-
-    if GetPlayerAuraBySpellID then
-        local ok, aura = pcall(GetPlayerAuraBySpellID, spellID)
-        if ok and aura then
-            return true
-        end
-    end
-
-    if AuraUtil and AuraUtil.ForEachAura then
-        local found = false
-        local ok = pcall(function()
-            AuraUtil.ForEachAura("player", "HELPFUL", nil, function(auraData)
-                if type(auraData) == "table" and auraData.spellId == spellID then
-                    found = true
-                    return true
-                end
-                return false
-            end, true)
-        end)
-        if ok and found then
-            return true
-        end
-    end
-
-    return false
-end
-
-local function HasPlayerAuraByName(name, snapshot)
-    if not name or name == "" then
-        return false
-    end
-
-    if snapshot then
-        return snapshot.names[name] == true
-    end
-
-    if not AuraUtil or not AuraUtil.FindAuraByName then
-        return false
-    end
-
-    local ok, aura = pcall(AuraUtil.FindAuraByName, name, "player", "HELPFUL")
-    return ok and aura ~= nil
-end
-
-local function HasPlayerAuraForEntry(entry, snapshot)
-    if type(entry) ~= "table" then
-        return false
-    end
-
-    if entry.spellID and HasPlayerAuraBySpellID(entry.spellID, snapshot) then
-        return true
-    end
-
-    if type(entry.altSpellIDs) == "table" then
-        for _, spellID in ipairs(entry.altSpellIDs) do
-            if type(spellID) == "number" and HasPlayerAuraBySpellID(spellID, snapshot) then
-                return true
-            end
-        end
-    end
-
-    return false
-end
+local BUFF_BENEFICIARIES = {
+    intellect = {
+        MAGE = true, WARLOCK = true, PRIEST = true, DRUID = true,
+        SHAMAN = true, MONK = true, EVOKER = true, PALADIN = true,
+    },
+    attackPower = {
+        WARRIOR = true, ROGUE = true, HUNTER = true, DEATHKNIGHT = true,
+        PALADIN = true, MONK = true, DRUID = true, DEMONHUNTER = true, SHAMAN = true,
+    },
+}
 
 local function IsSpellKnownForPlayer(spellID)
-    if not spellID then
-        return false
-    end
+    return C_SpellBook.IsSpellKnown(spellID)
+end
 
-    if IsPlayerSpell and IsPlayerSpell(spellID) then
+local function AurasAreRestricted()
+    return C_Secrets.ShouldAurasBeSecret()
+end
+
+-- Returns hasAura, verifiable. An unreadable aura never becomes a false
+-- "missing" reminder; this is the important Midnight behavior from EUI.
+local function GetUnitAuraState(unit, spellIDs)
+    local verifiable = true
+    local isPlayer = UnitIsUnit(unit, "player")
+    for _, spellID in ipairs(spellIDs) do
+        if C_Secrets.ShouldSpellAuraBeSecret(spellID) then
+            verifiable = false
+        else
+            local aura
+            if isPlayer then
+                aura = C_UnitAuras.GetPlayerAuraBySpellID(spellID)
+            else
+                aura = C_UnitAuras.GetUnitAuraBySpellID(unit, spellID)
+            end
+            if aura ~= nil then
+                if not isSecretValue(aura) then return true, true end
+                verifiable = false
+            end
+        end
+    end
+    return false, verifiable
+end
+
+local function UnitCanReceiveRaidBuff(unit, benefit)
+    if not benefit then
         return true
     end
 
-    if C_Spell and C_Spell.IsSpellKnown then
-        local ok, known = pcall(C_Spell.IsSpellKnown, spellID)
-        if ok and known then
-            return true
-        end
-    end
-
-    return false
-end
-
-local function HasItemInBags(itemID)
-    if not itemID then
+    local _, class = UnitClass(unit)
+    if class == nil or isSecretValue(class) then
         return false
     end
 
-    if C_Item and C_Item.GetItemCount then
-        local ok, count = pcall(C_Item.GetItemCount, itemID, false)
-        return ok and (count or 0) > 0
-    end
-
-    return false
-end
-
-local function GetWeaponEnchantState()
-    if not GetWeaponEnchantInfo then
-        return false, false, 0
-    end
-
-    local hasMain, _, _, _, hasOff = GetWeaponEnchantInfo()
-    local count = 0
-    if hasMain then
-        count = count + 1
-    end
-    if hasOff then
-        count = count + 1
-    end
-    return hasMain and true or false, hasOff and true or false, count
-end
-
-local function IsWeaponEquipLocation(equipLoc)
-    return equipLoc == "INVTYPE_WEAPON"
-        or equipLoc == "INVTYPE_WEAPONMAINHAND"
-        or equipLoc == "INVTYPE_WEAPONOFFHAND"
-        or equipLoc == "INVTYPE_2HWEAPON"
-end
-
-local function IsWeaponInSlot(slotID)
-    if not GetInventoryItemID or not (C_Item and C_Item.GetItemInfoInstant) then
-        return slotID == 16
-    end
-
-    local itemID = GetInventoryItemID("player", slotID)
-    if not itemID then
+    local classSet = BUFF_BENEFICIARIES[benefit]
+    if not classSet or not classSet[class] then
         return false
     end
 
-    local _, _, _, equipLoc = C_Item.GetItemInfoInstant(itemID)
-    return IsWeaponEquipLocation(equipLoc)
-end
-
-local function GetSpellVisual(spellID, fallbackName)
-    local name
-    local icon
-
-    if C_Spell then
-        if C_Spell.GetSpellName then
-            name = C_Spell.GetSpellName(spellID)
-        end
-        if C_Spell.GetSpellTexture then
-            icon = C_Spell.GetSpellTexture(spellID)
-        end
-
-        if (not name or not icon) and C_Spell.GetSpellInfo then
-            local info = C_Spell.GetSpellInfo(spellID)
-            if info then
-                name = name or info.name
-                icon = icon or info.iconID
+    local role = UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit)
+    if role ~= nil and not isSecretValue(role) then
+        if benefit == "intellect" then
+            if (class == "PALADIN" or class == "MONK") and (role == "DAMAGER" or role == "TANK") then
+                return false
+            end
+            if class == "DRUID" and role == "TANK" then
+                return false
+            end
+        elseif benefit == "attackPower" and role == "HEALER" then
+            if class == "PALADIN" or class == "MONK" or class == "DRUID" or class == "SHAMAN" then
+                return false
             end
         end
     end
 
-    if name then
-        return name, icon or 134400
-    end
-
-    return fallbackName or ("Spell " .. tostring(spellID or 0)), icon or 134400
+    return true
 end
 
-local function GetItemVisual(itemID, fallbackName)
-    local icon
-    if C_Item and C_Item.GetItemIconByID then
-        icon = C_Item.GetItemIconByID(itemID)
+local function UnitIsAvailableForBuff(unit)
+    if not UnitExists(unit) or not UnitIsConnected(unit) or UnitIsDeadOrGhost(unit) then
+        return false
     end
 
-    if not icon and C_Item and C_Item.GetItemInfoInstant then
-        local _, _, _, _, itemIcon = C_Item.GetItemInfoInstant(itemID)
-        icon = itemIcon
+    if UnitIsUnit(unit, "player") then
+        return true
     end
 
-    local name = fallbackName
-    if C_Item and C_Item.GetItemInfo then
-        local n = C_Item.GetItemInfo(itemID)
-        if n and n ~= "" then
-            name = n
+    if UnitInRange then
+        local inRange, checked = UnitInRange(unit)
+        if not isSecretValue(inRange) and not isSecretValue(checked) and checked then
+            return inRange == true
         end
     end
 
-    return name or ("Item " .. tostring(itemID or 0)), icon or 134400
-end
-
-local function GetActionMacroText(entry, resolvedSpellName)
-    if entry.itemID then
-        return "/use [nocombat] item:" .. tostring(entry.itemID)
+    if UnitIsVisible then
+        local visible = UnitIsVisible(unit)
+        if not isSecretValue(visible) then
+            return visible == true
+        end
     end
 
-    if entry.spellID then
-        local spellName = resolvedSpellName or entry.spellName
-        if spellName and spellName ~= "" then
-            return "/cast [nocombat,@player] " .. spellName
+    return true
+end
+
+local function GetRaidBuffCoverage(entry)
+    local have, total = 0, 0
+
+    local function CheckUnit(unit)
+        if not UnitIsAvailableForBuff(unit) or not UnitCanReceiveRaidBuff(unit, entry.benefit) then
+            return
         end
+
+        local hasAura, verifiable = GetUnitAuraState(unit, entry.auraIDs)
+        if not verifiable then
+            return
+        end
+
+        total = total + 1
+        if hasAura then
+            have = have + 1
+        end
+    end
+
+    if IsInRaid and IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            CheckUnit("raid" .. i)
+        end
+    elseif IsInGroup and IsInGroup() then
+        CheckUnit("player")
+        for i = 1, GetNumSubgroupMembers() do
+            CheckUnit("party" .. i)
+        end
+    else
+        CheckUnit("player")
+    end
+
+    return have, total
+end
+
+local function RebuildBagCounts()
+    CB.bagCounts = CB.bagCounts or {}
+    wipe(CB.bagCounts)
+    CB.bagCountsDirty = false
+    for bag = 0, 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID then
+                CB.bagCounts[info.itemID] = (CB.bagCounts[info.itemID] or 0) + (info.stackCount or 1)
+            end
+        end
+    end
+end
+
+local function GetBagItemCount(itemID)
+    if CB.bagCountsDirty then RebuildBagCounts() end
+    return CB.bagCounts[itemID] or 0
+end
+
+local function FindOwnedItem(itemIDs)
+    if type(itemIDs) ~= "table" then
         return nil
     end
 
+    for _, itemID in ipairs(itemIDs) do
+        if GetBagItemCount(itemID) > 0 then
+            return itemID
+        end
+    end
     return nil
 end
 
-local function IsSafeToShow()
-    if FN and FN.PassesCommonNonCombatRules then
-        return FN:PassesCommonNonCombatRules()
-    end
-
-    return not (InCombatLockdown and InCombatLockdown())
+local function GetWeaponEnchant(slotID)
+    local info = C_PaperDollInfo.GetTemporaryEnchantmentInfo(slotID)
+    return { active = info ~= nil, enchantID = info and info.enchantID }
 end
 
-function CB:EnsureDB()
-    NX.DB.interface.clickableBuffs = NX.DB.interface.clickableBuffs or {}
-    local db = NX.DB.interface.clickableBuffs
-    if db.enabled == nil then
-        db.enabled = false
-    end
-    if db.anchorX == nil then
-        db.anchorX = DEFAULT_ANCHOR_X
-    end
-    if db.anchorY == nil then
-        db.anchorY = DEFAULT_ANCHOR_Y
-    end
-    if db.iconSize == nil then
-        db.iconSize = DEFAULT_BUTTON_SIZE
-    end
-    if db.textSize == nil then
-        db.textSize = DEFAULT_TEXT_SIZE
-    end
-    if db.iconZoomPct == nil then
-        db.iconZoomPct = DEFAULT_ICON_ZOOM_PCT
-    end
-    if db.flashMissing == nil then
-        db.flashMissing = false
-    end
-    if db.positionUnlocked == nil then
-        db.positionUnlocked = false
+local BLADED_WEAPONS = {}
+local BLUNT_WEAPONS = {}
+local RANGED_WEAPONS = {}
+do
+    local weapon = (Enum and Enum.ItemWeaponSubclass) or {}
+    local function Add(target, ...)
+        for i = 1, select("#", ...) do
+            local value = select(i, ...)
+            if value ~= nil then
+                target[value] = true
+            end
+        end
     end
 
-    db.anchorX = math.floor(tonumber(db.anchorX) or DEFAULT_ANCHOR_X)
-    db.anchorY = math.floor(tonumber(db.anchorY) or DEFAULT_ANCHOR_Y)
+    Add(BLADED_WEAPONS, weapon.Axe1H, weapon.Axe2H, weapon.Sword1H, weapon.Sword2H, weapon.Dagger, weapon.Polearm, weapon.Warglaive)
+    Add(BLUNT_WEAPONS, weapon.Mace1H, weapon.Mace2H, weapon.Staff, weapon.Fist)
+    Add(RANGED_WEAPONS, weapon.Bow, weapon.Gun, weapon.Crossbow, weapon.Wand)
+end
 
-    db.iconSize = math.floor((tonumber(db.iconSize) or DEFAULT_BUTTON_SIZE) + 0.5)
-    if db.iconSize < 24 then db.iconSize = 24 end
-    if db.iconSize > 96 then db.iconSize = 96 end
+local function GetWeaponCategory(slotID)
+    local itemID = GetInventoryItemID and GetInventoryItemID("player", slotID)
+    if not itemID then
+        return nil
+    end
 
-    db.textSize = math.floor((tonumber(db.textSize) or DEFAULT_TEXT_SIZE) + 0.5)
-    if db.textSize < 10 then db.textSize = 10 end
-    if db.textSize > 32 then db.textSize = 32 end
+    local _, _, _, equipLoc, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
+    local weaponClass = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
+    if classID ~= weaponClass or equipLoc == "INVTYPE_SHIELD" or equipLoc == "INVTYPE_HOLDABLE" then
+        return nil
+    end
 
-    db.iconZoomPct = tonumber(db.iconZoomPct) or DEFAULT_ICON_ZOOM_PCT
-    db.iconZoomPct = math.floor((db.iconZoomPct / 5) + 0.5) * 5
-    if db.iconZoomPct < 0 then db.iconZoomPct = 0 end
-    if db.iconZoomPct > 100 then db.iconZoomPct = 100 end
+    if BLADED_WEAPONS[subClassID] then return "BLADED" end
+    if BLUNT_WEAPONS[subClassID] then return "BLUNT" end
+    if RANGED_WEAPONS[subClassID] then return "RANGED" end
+    return "NEUTRAL"
+end
 
-    return db
+local function FindOwnedWeaponEnchant(category)
+    if not category then
+        return nil
+    end
+
+    for _, entry in ipairs(WEAPON_ENCHANT_ITEMS) do
+        if (entry.weaponType == "NEUTRAL" or entry.weaponType == category) and GetBagItemCount(entry.itemID) > 0 then
+            return entry
+        end
+    end
+    return nil
+end
+
+local function EnchantMatches(enchantID, enchantIDs)
+    if not enchantID or type(enchantIDs) ~= "table" then
+        return false
+    end
+
+    for _, wantedID in ipairs(enchantIDs) do
+        if enchantID == wantedID then
+            return true
+        end
+    end
+    return false
+end
+
+local function GetSpellVisual(spellID, fallbackName)
+    return C_Spell.GetSpellName(spellID) or fallbackName, C_Spell.GetSpellTexture(spellID) or 134400
+end
+
+local function GetItemVisual(itemID, fallbackName)
+    return C_Item.GetItemNameByID(itemID) or fallbackName, C_Item.GetItemIconByID(itemID) or 134400
+end
+
+local function ShouldSuppressReminders()
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then
+        return true
+    end
+    if IsResting and IsResting() then
+        return true
+    end
+    if UnitInVehicle and UnitInVehicle("player") then
+        return true
+    end
+    if IsMounted and IsFlying and IsMounted() and IsFlying() then
+        return true
+    end
+    return false
 end
 
 function CB:GetButtonSize()
-    local db = self:EnsureDB()
-    return db.iconSize or DEFAULT_BUTTON_SIZE
+    return FN:ClampNumber(config().iconSize, 24, 96)
 end
 
 function CB:GetTextSize()
-    local db = self:EnsureDB()
-    return db.textSize or DEFAULT_TEXT_SIZE
+    return FN:ClampNumber(config().textSize, 10, 32)
 end
 
 function CB:GetIconZoomPct()
-    local db = self:EnsureDB()
-    return db.iconZoomPct or DEFAULT_ICON_ZOOM_PCT
-end
-
-function CB:IsFlashMissingEnabled()
-    local db = self:EnsureDB()
-    return db.flashMissing == true
-end
-
-function CB:IsPositionUnlocked()
-    local db = self:EnsureDB()
-    return db.positionUnlocked == true
+    return FN:ClampNumber(config().iconZoomPct, 0, 100)
 end
 
 local function ApplyTextureZoom(texture, zoomPct)
@@ -484,107 +478,11 @@ function CB:SetButtonFlashing(btn, enabled)
 end
 
 function CB:ApplyAnchorPoint()
-    if not self.Anchor then
-        return
-    end
-
-    local db = self:EnsureDB()
-    self.Anchor:ClearAllPoints()
-    self.Anchor:SetPoint("CENTER", UIParent, "CENTER", db.anchorX, db.anchorY)
+    if self.Anchor then NX.PlaceAnchor(self.Anchor, config(), self.AnchorDisplayName) end
 end
 
 function CB:IsEnabled()
-    local db = self:EnsureDB()
-    return db.enabled == true
-end
-
-function CB:Toggle()
-    local db = self:EnsureDB()
-    db.enabled = not db.enabled
-    self:OnSettingsChanged()
-
-    local state = db.enabled and "enabled" or "disabled"
-    print("|cffffd200Nexus:|r Clickable Buffs " .. state .. ".")
-end
-
-function CB:SetPositionUnlocked(unlocked, suppressPrint)
-    local db = self:EnsureDB()
-    db.positionUnlocked = unlocked and true or false
-
-    self:UpdateAll()
-
-    if suppressPrint then
-        return
-    end
-
-    if db.positionUnlocked then
-        print("|cffffd200Nexus:|r Clickable Buffs position unlocked.")
-    else
-        print("|cffffd200Nexus:|r Clickable Buffs position locked.")
-    end
-end
-
-function CB:HandleNxSlash(msg)
-    if InCombatLockdown and InCombatLockdown() then
-        print("|cffffd200Nexus:|r Clickable Buffs toggle is blocked in combat state.")
-        return true
-    end
-
-    local text = string.lower(tostring(msg or ""))
-    text = string.match(text, "^%s*(.-)%s*$") or ""
-
-    if text == "" or text == "toggle" then
-        self:Toggle()
-        return true
-    end
-
-    if text == "lock" then
-        self:SetPositionUnlocked(false)
-        return true
-    end
-
-    if text == "unlock" then
-        self:SetPositionUnlocked(true)
-        return true
-    end
-
-    if text == "help" or text == "?" then
-        print("|cffffd200Nexus:|r /nx buffs, /nx buffs lock, /nx buffs unlock, /nx buffs help")
-        return true
-    end
-
-    print("|cffffd200Nexus:|r Unknown /nx buffs command. Use: /nx buffs help")
-    return true
-end
-
-function CB:GetFlooredAnchorOffsetsFromFrame()
-    if not self.Anchor then
-        local db = self:EnsureDB()
-        return FN:RoundToNearestPixel(db.anchorX), FN:RoundToNearestPixel(db.anchorY)
-    end
-
-    local centerX, centerY = self.Anchor:GetCenter()
-    local parentCenterX, parentCenterY = UIParent:GetCenter()
-
-    if centerX and centerY and parentCenterX and parentCenterY then
-        return FN:RoundToNearestPixel(centerX - parentCenterX), FN:RoundToNearestPixel(centerY - parentCenterY)
-    end
-
-    local _, _, _, x, y = self.Anchor:GetPoint(1)
-    return FN:RoundToNearestPixel(x), FN:RoundToNearestPixel(y)
-end
-
-function CB:StoreFlooredAnchorOffsetsFromFrame()
-    local db = self:EnsureDB()
-    db.anchorX, db.anchorY = self:GetFlooredAnchorOffsetsFromFrame()
-    return db.anchorX, db.anchorY
-end
-
-function CB:SetAnchorOffsets(x, y)
-    local db = self:EnsureDB()
-    db.anchorX = FN:RoundToNearestPixel(x)
-    db.anchorY = FN:RoundToNearestPixel(y)
-    self:ApplyAnchorPoint()
+    return NX:IsModuleEnabled("buffs")
 end
 
 function CB:GetAnchorBaseSize()
@@ -594,114 +492,14 @@ function CB:GetAnchorBaseSize()
     return FN:ClampAnchorSize(width, height)
 end
 
-function CB:UpdateDragHandleReadout()
-    if not self.DragHandle then
-        return
-    end
-
-    local x, y = self:GetFlooredAnchorOffsetsFromFrame()
-
-    if self.DragHandle.CoordLabel then
-        self.DragHandle.CoordLabel:SetText(string.format("%d, %d", x, y))
-    end
-
-    if self.DragHandle.NameLabel then
-        self.DragHandle.NameLabel:SetText(self.AnchorDisplayName or "Element")
-    end
-end
-
-function CB:NudgeAnchor(dx, dy)
-    if not self.Anchor then
-        return
-    end
-
-    if InCombatLockdown and InCombatLockdown() then
-        return
-    end
-
-    if not self:IsPositionUnlocked() then
-        return
-    end
-
-    local db = self:EnsureDB()
-    local x = FN:RoundToNearestPixel(db.anchorX)
-    local y = FN:RoundToNearestPixel(db.anchorY)
-    self:SetAnchorOffsets(x + (dx or 0), y + (dy or 0))
-    self:UpdateDragHandleReadout()
-end
-
-function CB:UpdateDragHandle()
-    if not self.Anchor then
-        return
-    end
-
-    if not self.DragHandle then
-        if FN and FN.CreateAnchorController then
-            self.DragHandle = FN:CreateAnchorController({
-                parent = self.Anchor,
-                moveFrame = self.Anchor,
-                elementName = self.AnchorDisplayName,
-                nudgeStep = ANCHOR_STEP_PX,
-                extraVerticalPadding = ANCHOR_EXTRA_VERTICAL_PADDING,
-                labelFontSize = ANCHOR_LABEL_FONT_SIZE,
-                isMoveEnabled = function()
-                    return CB:IsPositionUnlocked()
-                end,
-                getOffsets = function()
-                    return CB:GetFlooredAnchorOffsetsFromFrame()
-                end,
-                setOffsets = function(x, y)
-                    CB:SetAnchorOffsets(x, y)
-                end,
-                onDragStop = function()
-                    CB:StoreFlooredAnchorOffsetsFromFrame()
-                    CB:ApplyAnchorPoint()
-                    CB:UpdateDragHandleReadout()
-                end,
-                onLock = (FN and FN.CreateLockOnClickHandler and FN:CreateLockOnClickHandler(CB, false))
-                    or function()
-                        CB:SetPositionUnlocked(false)
-                    end,
-            })
-        end
-    end
-
-    if not self.DragHandle then
-        return
-    end
-
-    if self.DragHandle.SetElementName then
-        self.DragHandle:SetElementName(self.AnchorDisplayName or "Element")
-    end
-
-    if self.DragHandle.RefreshFonts then
-        self.DragHandle:RefreshFonts()
-    end
-
-    self:UpdateDragHandleReadout()
-
-    local showHandle = self:IsPositionUnlocked() and self:IsEnabled()
-    self.DragHandle:SetShown(showHandle)
-    self.DragHandle:EnableMouse(showHandle)
-end
-
-function CB:ApplyCombatVisibilityDriver()
-    if self.Anchor and not self._combatVisibilityDriverRegistered then
-        if RegisterStateDriver then
-            RegisterStateDriver(self.Anchor, "visibility", "[combat] hide; show")
-            self._combatVisibilityDriverRegistered = true
-        elseif RegisterAttributeDriver then
-            RegisterAttributeDriver(self.Anchor, "state-visibility", "[combat] hide; show")
-            self._combatVisibilityDriverRegistered = true
-        end
-    end
-end
-
 function CB:HideAll()
     local inCombat = InCombatLockdown and InCombatLockdown()
 
     if self.Anchor then
-        if not inCombat then
+        if inCombat then
+            self.Anchor:SetAlpha(0)
+            self._hiddenViaCombat = true
+        else
             self.Anchor:Hide()
         end
     end
@@ -709,23 +507,14 @@ function CB:HideAll()
     for _, btn in ipairs(self.Buttons) do
         self:SetButtonFlashing(btn, false)
         if not inCombat then
+            btn:SetAttribute("nx-ooc-shown", false)
             btn:Hide()
-        end
-    end
-
-    if self.DragHandle then
-        if inCombat then
-            self.DragHandle:EnableMouse(false)
-        else
-            self.DragHandle:Hide()
-            self.DragHandle:EnableMouse(false)
         end
     end
 end
 
 function CB:EnsureAnchor()
     if self.Anchor then
-        self:ApplyCombatVisibilityDriver()
         self:ApplyAnchorPoint()
         return self.Anchor
     end
@@ -733,121 +522,219 @@ function CB:EnsureAnchor()
     local baseWidth, baseHeight = self:GetAnchorBaseSize()
     local anchor = FN:CreateAnchorFrame(UIParent, baseWidth, baseHeight)
     self.Anchor = anchor
-    self:ApplyCombatVisibilityDriver()
     self:ApplyAnchorPoint()
-    self:UpdateDragHandle()
     return anchor
 end
 
-function CB:BuildVisibilityState(auraSnapshot)
-    local state = {
-        hasFlaskBuff = false,
-        hasFoodBuff = false,
-        hasMainWeaponEnchant = false,
-        hasOffWeaponEnchant = false,
-        hasLethalPoisonBuff = false,
-        hasNonLethalPoisonBuff = false,
-        hasMainWeaponSlot = false,
-        hasOffWeaponSlot = false,
-        maxWeaponEnchantSlots = 0,
-        sharedWeaponBuffSlotsUsed = 0,
-        activeAuraGroups = {},
-    }
-
-    for _, entry in ipairs(self.tracked_spells_items) do
-        if entry.flask and entry.spellID and HasPlayerAuraBySpellID(entry.spellID, auraSnapshot) then
-            state.hasFlaskBuff = true
-            break
-        end
+local function InRealInstancedContent()
+    if not IsInInstance then
+        return false
     end
 
-    state.hasFoodBuff = HasPlayerAuraByName("Well Fed", auraSnapshot) or HasPlayerAuraByName("Hearty Well Fed", auraSnapshot)
+    local inInstance, instanceType = IsInInstance()
+    return inInstance and (instanceType == "party" or instanceType == "raid" or instanceType == "scenario"
+        or instanceType == "arena" or instanceType == "pvp")
+end
 
-    for _, entry in ipairs(self.tracked_spells_items) do
-        if entry.auraGroup and entry.spellID and HasPlayerAuraBySpellID(entry.spellID, auraSnapshot) then
-            state.activeAuraGroups[entry.auraGroup] = true
+local function PlayerHasFlask()
+    -- As in EllesmereUI, an unreadable consumable state is treated as present.
+    if AurasAreRestricted() then
+        return true
+    end
+    local hasAura, verifiable = GetUnitAuraState("player", FLASK_AURA_IDS)
+    return hasAura or not verifiable
+end
+
+local function PlayerHasWellFed()
+    if AurasAreRestricted() or not C_UnitAuras or not C_UnitAuras.GetAuraDataByIndex then
+        return true
+    end
+
+    local sawReadableIcon = false
+    for index = 1, AURA_SCAN_LIMIT do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", index, "HELPFUL")
+        if not ok then
+            return true
+        end
+        if not aura then
+            break
+        end
+        if isSecretValue(aura) then
+            return true
         end
 
-        if entry.poison and entry.spellID and HasPlayerAuraBySpellID(entry.spellID, auraSnapshot) then
-            if entry.lethal == false then
-                state.hasNonLethalPoisonBuff = true
-            else
-                state.hasLethalPoisonBuff = true
+        local icon = aura.icon
+        if icon ~= nil and not isSecretValue(icon) then
+            sawReadableIcon = true
+            if icon == 136000 then
+                return true
             end
         end
     end
 
-    state.hasMainWeaponSlot = IsWeaponInSlot(16)
-    state.hasOffWeaponSlot = IsWeaponInSlot(17)
-    state.maxWeaponEnchantSlots = (state.hasMainWeaponSlot and 1 or 0) + (state.hasOffWeaponSlot and 1 or 0)
-
-    local hasMain, hasOff, slotsUsed = GetWeaponEnchantState()
-    state.hasMainWeaponEnchant = state.hasMainWeaponSlot and hasMain or false
-    state.hasOffWeaponEnchant = state.hasOffWeaponSlot and hasOff or false
-    state.sharedWeaponBuffSlotsUsed = slotsUsed
-
-    return state
+    return not sawReadableIcon
 end
 
-local function IsEntryHandMissing(entry, state)
-    if not entry then
-        return false
-    end
+local function NewSpellEntry(source)
+    return {
+        actionType = "spell",
+        spellID = source.spellID,
+        spellName = source.spellName,
+        text = source.text,
+    }
+end
 
-    local hand = entry.preferredHand
-    if hand == "MAIN" then
-        return state.hasMainWeaponSlot and not state.hasMainWeaponEnchant
-    end
-    if hand == "OFF" then
-        return state.hasOffWeaponSlot and not state.hasOffWeaponEnchant
-    end
+local function NewItemEntry(source, itemID)
+    return {
+        actionType = "item",
+        itemID = itemID or source.itemID,
+        spellID = source.spellID,
+        spellName = source.spellName,
+        text = source.text,
+    }
+end
 
-    return state.maxWeaponEnchantSlots > 0 and state.sharedWeaponBuffSlotsUsed < state.maxWeaponEnchantSlots
+function CB:BuildVisibilityState()
+    return {
+        weaponEnchants = { [16] = GetWeaponEnchant(16), [17] = GetWeaponEnchant(17) },
+        mainWeaponCategory = GetWeaponCategory(16),
+        offWeaponCategory = GetWeaponCategory(17),
+        aurasRestricted = AurasAreRestricted(),
+    }
 end
 
 function CB:BuildVisibleEntries()
     local visible = {}
-    local auraSnapshot = BuildPlayerAuraSnapshot()
-    local state = self:BuildVisibilityState(auraSnapshot)
+    local _, playerClass = UnitClass("player")
+    local state = self:BuildVisibilityState()
 
-    for _, entry in ipairs(self.tracked_spells_items) do
-        if entry.buff then
-            local isKnown = entry.spellID and IsSpellKnownForPlayer(entry.spellID)
-            local isMissing = not HasPlayerAuraForEntry(entry, auraSnapshot)
-            local groupMissing = not entry.auraGroup or not state.activeAuraGroups[entry.auraGroup]
-            if isKnown and isMissing and groupMissing then
-                visible[#visible + 1] = entry
+    -- Provider view: remind for the player's own raid buff when any reachable
+    -- beneficiary is missing it, not merely when the player is missing it.
+    for _, entry in ipairs(RAID_BUFFS) do
+        if entry.class == playerClass and IsSpellKnownForPlayer(entry.spellID) then
+            local have, total = GetRaidBuffCoverage(entry)
+            if total > 0 and have < total then
+                local reminder = NewSpellEntry(entry)
+                reminder.groupHave = have
+                reminder.groupTotal = total
+                visible[#visible + 1] = reminder
             end
-        elseif entry.flask then
-            if entry.itemID and HasItemInBags(entry.itemID) and not state.hasFlaskBuff then
-                visible[#visible + 1] = entry
+        end
+    end
+
+    for _, entry in ipairs(PLAYER_AURAS) do
+        if entry.class == playerClass and IsSpellKnownForPlayer(entry.spellID) then
+            local auraIDs = (InRealInstancedContent() and entry.instanceAuraIDs) or entry.auraIDs
+            local hasAura, verifiable = GetUnitAuraState("player", auraIDs)
+            if verifiable and not hasAura then
+                visible[#visible + 1] = NewSpellEntry(entry)
             end
-        elseif entry.food then
-            if entry.itemID and HasItemInBags(entry.itemID) and not state.hasFoodBuff then
-                visible[#visible + 1] = entry
-            end
-        elseif entry.imbue then
-            if entry.spellID and IsEntryHandMissing(entry, state) then
-                local isKnown = IsSpellKnownForPlayer(entry.spellID)
-                if isKnown then
-                    visible[#visible + 1] = entry
+        end
+    end
+
+    if playerClass == "ROGUE" then
+        local active = { lethal = 0, nonlethal = 0 }
+        local known = { lethal = 0, nonlethal = 0 }
+        local firstMissing = {}
+        local unverifiable = {}
+
+        for _, poison in ipairs(ROGUE_POISONS) do
+            if IsSpellKnownForPlayer(poison.spellID) then
+                local category = poison.category
+                known[category] = known[category] + 1
+                local hasAura, verifiable = GetUnitAuraState("player", poison.auraIDs)
+                if not verifiable then
+                    unverifiable[category] = true
+                elseif hasAura then
+                    active[category] = active[category] + 1
+                elseif not firstMissing[category] then
+                    firstMissing[category] = poison
                 end
             end
-        elseif entry.poison then
-            local poisonMissing = (entry.lethal == false and not state.hasNonLethalPoisonBuff)
-                or (entry.lethal ~= false and not state.hasLethalPoisonBuff)
-            if entry.spellID and poisonMissing then
-                local isKnown = IsSpellKnownForPlayer(entry.spellID)
-                if isKnown then
-                    visible[#visible + 1] = entry
+        end
+
+        local required = IsSpellKnownForPlayer(DRAGON_TEMPERED_BLADES_SPELL_ID) and 2 or 1
+        for _, category in ipairs({ "lethal", "nonlethal" }) do
+            local needed = math.min(known[category], required)
+            if not unverifiable[category] and active[category] < needed and firstMissing[category] then
+                visible[#visible + 1] = NewSpellEntry(firstMissing[category])
+            end
+        end
+    elseif playerClass == "SHAMAN" then
+        if state.mainWeaponCategory or state.offWeaponCategory then
+            for _, imbue in ipairs(SHAMAN_IMBUES) do
+                if IsSpellKnownForPlayer(imbue.spellID) then
+                    local found = EnchantMatches(state.weaponEnchants[16].enchantID, imbue.enchantIDs)
+                        or EnchantMatches(state.weaponEnchants[17].enchantID, imbue.enchantIDs)
+                    if not found then
+                        visible[#visible + 1] = NewSpellEntry(imbue)
+                    end
                 end
             end
-        elseif entry.oil then
-            if state.maxWeaponEnchantSlots > 0
-                and state.sharedWeaponBuffSlotsUsed < state.maxWeaponEnchantSlots
-                and entry.itemID
-                and HasItemInBags(entry.itemID) then
-                visible[#visible + 1] = entry
+        end
+    elseif playerClass == "PALADIN" and state.mainWeaponCategory and not state.weaponEnchants[16].active then
+        -- Rites are mutually exclusive; EllesmereUI presents the first known
+        -- option rather than showing two buttons for the same empty hand.
+        for _, rite in ipairs(PALADIN_RITES) do
+            if IsSpellKnownForPlayer(rite.spellID) then
+                visible[#visible + 1] = NewSpellEntry(rite)
+                break
+            end
+        end
+    end
+
+    if not state.aurasRestricted then
+        if not PlayerHasFlask() then
+            for _, flask in ipairs(FLASKS) do
+                local itemID = FindOwnedItem(flask.itemIDs)
+                if itemID then
+                    visible[#visible + 1] = NewItemEntry(flask, itemID)
+                    break
+                end
+            end
+        end
+
+        if not PlayerHasWellFed() then
+            for _, food in ipairs(FOODS) do
+                if GetBagItemCount(food.itemID) > 0 then
+                    visible[#visible + 1] = NewItemEntry(food)
+                    break
+                end
+            end
+        end
+    end
+
+    local hasClassImbue = false
+    for _, entry in ipairs(SHAMAN_IMBUES) do
+        if IsSpellKnownForPlayer(entry.spellID) then
+            hasClassImbue = true
+            break
+        end
+    end
+    if not hasClassImbue then
+        for _, entry in ipairs(PALADIN_RITES) do
+            if IsSpellKnownForPlayer(entry.spellID) then
+                hasClassImbue = true
+                break
+            end
+        end
+    end
+
+    if not hasClassImbue then
+        for _, slotID in ipairs({ 16, 17 }) do
+            local category = slotID == 16 and state.mainWeaponCategory or state.offWeaponCategory
+            local enchant = state.weaponEnchants[slotID]
+            if category and enchant and not enchant.active then
+                local item = FindOwnedWeaponEnchant(category)
+                if item then
+                    visible[#visible + 1] = {
+                        actionType = "macro",
+                        macroText = "/use item:" .. tostring(item.itemID) .. "\n/use " .. tostring(slotID),
+                        itemID = item.itemID,
+                        spellName = item.spellName,
+                        text = slotID == 16 and "Main Hand" or "Off Hand",
+                    }
+                end
             end
         end
     end
@@ -861,12 +748,36 @@ function CB:EnsureButton(index)
         return btn
     end
 
-    btn = CreateFrame("Button", nil, self.Anchor, "SecureActionButtonTemplate")
+    btn = CreateFrame("Button", nil, self.Anchor, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
     btn:SetSize(self:GetButtonSize(), self:GetButtonSize())
     btn:EnableMouse(true)
     btn:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
-    btn:SetAttribute("type", "macro")
-    btn:SetAttribute("type1", "macro")
+    btn:SetAttribute("useOnKeyDown", false)
+    btn:SetAttribute("nx-ooc-shown", false)
+    btn:SetAttribute("_onstate-combatlock", [[
+        if newstate == "1" then
+            self:SetAttribute("*type1", nil)
+            self:Hide()
+        else
+            self:SetAttribute("*type1", self:GetAttribute("nx-ooc-type1"))
+            if self:GetAttribute("nx-ooc-shown") then
+                self:Show()
+            else
+                self:Hide()
+            end
+        end
+    ]])
+    if RegisterStateDriver then
+        RegisterStateDriver(btn, "combatlock", "[combat] 1; 0")
+    end
+
+    if btn.SetPassThroughButtons then
+        if securecallfunction then
+            securecallfunction(btn.SetPassThroughButtons, btn, "RightButton", "MiddleButton")
+        else
+            btn:SetPassThroughButtons("RightButton", "MiddleButton")
+        end
+    end
 
     btn.BorderTop = btn:CreateTexture(nil, "BORDER")
     btn.BorderTop:SetColorTexture(0, 0, 0, 1)
@@ -900,9 +811,7 @@ function CB:EnsureButton(index)
     btn.Text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     btn.Text:SetPoint("TOP", btn, "BOTTOM", 0, -TEXT_PADDING)
     btn.Text:SetTextColor(1, 1, 1, 1)
-    if FN and FN.ApplyAddonFont then
-        FN:ApplyAddonFont(btn.Text, self:GetTextSize(), "OUTLINE")
-    end
+    FN:ApplyAddonFont(btn.Text, self:GetTextSize(), "OUTLINE")
     btn.Text:SetShadowColor(0, 0, 0, 1)
     btn.Text:SetShadowOffset(1, -1)
 
@@ -917,13 +826,20 @@ function CB:EnsureButton(index)
             return
         end
 
-        local displayName = entry.spellName or entry.text or "Unknown"
-        GameTooltip:AddLine(displayName, 1, 1, 1, true)
-        if entry.spellID then
-            GameTooltip:AddLine("ID: " .. tostring(entry.spellID), 0.8, 0.8, 0.8)
+        local usedNativeTooltip = false
+        if entry.itemID and GameTooltip.SetItemByID then
+            GameTooltip:SetItemByID(entry.itemID)
+            usedNativeTooltip = true
+        elseif entry.spellID and GameTooltip.SetSpellByID then
+            GameTooltip:SetSpellByID(entry.spellID)
+            usedNativeTooltip = true
         end
-        if entry.itemID then
-            GameTooltip:AddLine("ID: " .. tostring(entry.itemID), 0.8, 0.8, 0.8)
+
+        if not usedNativeTooltip then
+            GameTooltip:AddLine(entry.spellName or entry.text or "Unknown", 1, 1, 1, true)
+        end
+        if entry.groupTotal then
+            GameTooltip:AddLine(string.format("Group coverage: %d/%d", entry.groupHave or 0, entry.groupTotal), 0.8, 0.8, 0.8)
         end
         GameTooltip:Show()
     end)
@@ -944,7 +860,6 @@ function CB:ApplyButtonEntry(btn, entry)
     end
 
     local label = entry.text or entry.spellName or "Buff"
-    local macroText
     local displayName, icon
     local textSize = self:GetTextSize()
 
@@ -956,19 +871,35 @@ function CB:ApplyButtonEntry(btn, entry)
 
     btn.entry = entry
     entry.spellName = displayName or entry.spellName
-    macroText = GetActionMacroText(entry, entry.spellName)
     btn.Text:SetText(label)
 
-    if FN and FN.ApplyAddonFont then
-        FN:ApplyAddonFont(btn.Text, textSize, "OUTLINE")
-    end
+    FN:ApplyAddonFont(btn.Text, textSize, "OUTLINE")
 
     btn.Icon:SetTexture(icon)
     ApplyTextureZoom(btn.Icon, self:GetIconZoomPct())
 
-    btn:SetAttribute("macrotext", macroText)
-    btn:SetAttribute("macrotext1", macroText)
-    self:SetButtonFlashing(btn, self:IsFlashMissingEnabled())
+    btn:SetAttribute("*type1", nil)
+    btn:SetAttribute("*spell1", nil)
+    btn:SetAttribute("*item1", nil)
+    btn:SetAttribute("*macrotext1", nil)
+    btn:SetAttribute("unit", nil)
+
+    local actionType = entry.actionType
+    if actionType == "spell" and entry.spellID then
+        btn:SetAttribute("*spell1", entry.spellID)
+        btn:SetAttribute("unit", "player")
+    elseif actionType == "item" and entry.itemID then
+        btn:SetAttribute("*item1", "item:" .. tostring(entry.itemID))
+    elseif actionType == "macro" and entry.macroText then
+        btn:SetAttribute("*macrotext1", entry.macroText)
+    else
+        actionType = nil
+    end
+
+    btn:SetAttribute("nx-ooc-type1", actionType)
+    btn:SetAttribute("*type1", actionType)
+    btn:SetAttribute("nx-ooc-shown", true)
+    self:SetButtonFlashing(btn, config().flashMissing)
     btn:Show()
 end
 
@@ -1008,129 +939,158 @@ function CB:LayoutButtons(visibleEntries)
     for i = count + 1, #self.Buttons do
         self:SetButtonFlashing(self.Buttons[i], false)
         if not (InCombatLockdown and InCombatLockdown()) then
+            self.Buttons[i]:SetAttribute("nx-ooc-shown", false)
             self.Buttons[i]:Hide()
         end
     end
 end
 
 function CB:UpdateAll()
-    if InCombatLockdown and InCombatLockdown() then
-        self.pendingRefresh = true
+    if InCombatLockdown() or not self:IsEnabled() or not FN:PassesCommonNonCombatRules() then
         self:HideAll()
         return
     end
 
-    self:EnsureDB()
-
-    if not self:IsEnabled() then
-        self:HideAll()
-        return
+    if self._hiddenViaCombat then
+        self._hiddenViaCombat = false
+        self.Anchor:SetAlpha(1)
     end
 
-    if not IsSafeToShow() then
-        self.pendingRefresh = true
+    local visibleEntries = ShouldSuppressReminders() and {} or self:BuildVisibleEntries()
+    if #visibleEntries == 0 then
         self:HideAll()
         return
     end
 
     self:EnsureAnchor()
-
-    local visibleEntries = self:BuildVisibleEntries()
-    if #visibleEntries == 0 then
-        for _, btn in ipairs(self.Buttons) do
-            self:SetButtonFlashing(btn, false)
-            btn:Hide()
-        end
-        if self:IsPositionUnlocked() then
-            local baseWidth, baseHeight = self:GetAnchorBaseSize()
-            FN:SetAnchorSize(self.Anchor, baseWidth, baseHeight)
-            self.Anchor:Show()
-            self:UpdateDragHandle()
-        else
-            self:HideAll()
-        end
-        return
-    end
-
     self:LayoutButtons(visibleEntries)
     self.Anchor:Show()
-    self:UpdateDragHandle()
-    self.pendingRefresh = false
 end
 
-function CB:ScheduleUpdate()
-    if self.refreshScheduled then
+function CB:CanProvideRaidBuff()
+    if not self:IsEnabled() or self.inCombat or self.restricted or (InCombatLockdown and InCombatLockdown()) then
+        return false
+    end
+    if FN:InRestrictiveEnvironment() or FN:IsMythicPlusChallengeActive() then return false end
+
+    local _, playerClass = UnitClass("player")
+    for _, entry in ipairs(RAID_BUFFS) do
+        if entry.class == playerClass and IsSpellKnownForPlayer(entry.spellID) then
+            return true
+        end
+    end
+    return false
+end
+
+local groupUnits = {}
+for index = 1, 4 do groupUnits["party" .. index] = true end
+for index = 1, 40 do groupUnits["raid" .. index] = true end
+
+-- Only gained or lost auras can change a reminder, not refreshed ones.
+local function onAura(_, _, unit, info)
+    if InCombatLockdown() or isSecretValue(unit) or (unit ~= "player" and not groupUnits[unit]) then return end
+    if info and not isSecretValue(info) and not info.isFullUpdate
+        and not info.addedAuras and not info.removedAuraInstanceIDs then
         return
     end
+    CB:RequestRefresh()
+end
 
-    self.refreshScheduled = true
-    C_Timer.After(REFRESH_DEBOUNCE_SECONDS, function()
-        CB.refreshScheduled = false
+function CB:UpdateAuraRegistration()
+    local frame = self._auraFrame
+    frame:UnregisterAllEvents()
+    if not self:IsEnabled() or self.inCombat or self.restricted then return end
+    if IsInGroup() and self:CanProvideRaidBuff() then
+        -- Provider reminders need party/raid aura changes for coverage checks.
+        frame:RegisterEvent("UNIT_AURA")
+    else
+        frame:RegisterUnitEvent("UNIT_AURA", "player")
+    end
+end
+
+function CB:RequestRefresh()
+    if self.refreshQueued then return end
+    self.refreshQueued = true
+    local wait = REFRESH_THROTTLE_SECONDS - (GetTime() - self.lastRefreshTime)
+    C_Timer.After(math.max(0, wait), function()
+        CB.refreshQueued = false
+        CB.lastRefreshTime = GetTime()
         CB:UpdateAll()
     end)
 end
 
-function CB:OnSettingsChanged()
-    self:UpdateAll()
-end
+local EVENTS = {
+    "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "BAG_UPDATE_DELAYED",
+    "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "GROUP_ROSTER_UPDATE",
+    "ZONE_CHANGED_NEW_AREA", "PLAYER_UPDATE_RESTING", "PLAYER_DEAD", "PLAYER_ALIVE", "WEAPON_ENCHANT_CHANGED",
+    "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_RESET",
+    "ENCOUNTER_START", "ENCOUNTER_END",
+}
+local UNIT_EVENTS = {
+    "PLAYER_SPECIALIZATION_CHANGED", "UNIT_INVENTORY_CHANGED", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE",
+}
+local AURA_EVENTS = {
+    PLAYER_ENTERING_WORLD = true, SPELLS_CHANGED = true, PLAYER_TALENT_UPDATE = true,
+    TRAIT_CONFIG_UPDATED = true, GROUP_ROSTER_UPDATE = true, PLAYER_SPECIALIZATION_CHANGED = true,
+    ZONE_CHANGED_NEW_AREA = true,
+}
 
-function CB:OnSettingsClosed()
-    self:SetPositionUnlocked(false, true)
-end
-
-function CB:Init()
-    self:EnsureDB()
-
-    if self._eventFrame then
-        self:UpdateAll()
+local function onEvent(_, event)
+    if event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" or event == "CHALLENGE_MODE_START" then
+        if event == "PLAYER_REGEN_DISABLED" then CB.inCombat = true else CB.restricted = true end
+        CB:HideAll()
+        CB:UpdateAuraRegistration()
         return
     end
 
-    local frame = CreateFrame("Frame")
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-    frame:RegisterEvent("PLAYER_REGEN_DISABLED")
-    frame:RegisterEvent("BAG_UPDATE_DELAYED")
-    frame:RegisterUnitEvent("UNIT_AURA", "player")
-    frame:RegisterEvent("SPELLS_CHANGED")
-    frame:RegisterEvent("CHALLENGE_MODE_START")
-    frame:RegisterEvent("CHALLENGE_MODE_COMPLETED")
-    frame:RegisterEvent("CHALLENGE_MODE_RESET")
-    frame:RegisterEvent("ENCOUNTER_START")
-    frame:RegisterEvent("ENCOUNTER_END")
-
-    frame:SetScript("OnEvent", function(_, event, ...)
-        if event == "PLAYER_REGEN_DISABLED" then
-            self.pendingRefresh = true
-            self:HideAll()
-            return
+    if event == "PLAYER_REGEN_ENABLED" then
+        CB.inCombat = false
+        CB:UpdateAuraRegistration()
+        CB:UpdateAll()
+        return
+    end
+    if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_ENTERING_WORLD" then
+        CB.bagCountsDirty = true
+    end
+    if event == "ENCOUNTER_END" or event == "CHALLENGE_MODE_COMPLETED" or event == "CHALLENGE_MODE_RESET" then
+        CB.restricted = false
+        CB:UpdateAuraRegistration()
+    elseif AURA_EVENTS[event] then
+        if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+            CB.restricted = FN:InRestrictiveEnvironment() or FN:IsMythicPlusChallengeActive()
         end
-
-        if event == "ENCOUNTER_START" or event == "CHALLENGE_MODE_START" then
-            self.pendingRefresh = true
-            self:HideAll()
-            return
-        end
-
-        if event == "PLAYER_REGEN_ENABLED" then
-            if self.pendingRefresh then
-                self.pendingRefresh = false
-            end
-            self:UpdateAll()
-            return
-        end
-
-        if event == "UNIT_AURA" or event == "BAG_UPDATE_DELAYED" or event == "SPELLS_CHANGED" then
-            self:ScheduleUpdate()
-            return
-        end
-
-        self:UpdateAll()
-    end)
-
-    self._eventFrame = frame
-
-    C_Timer.After(0, function()
-        self:UpdateAll()
-    end)
+        CB:UpdateAuraRegistration()
+    end
+    CB:RequestRefresh()
 end
+
+function CB:Enable()
+    if not self._eventFrame then
+        self._eventFrame = CreateFrame("Frame")
+        self._eventFrame:SetScript("OnEvent", onEvent)
+        self._auraFrame = CreateFrame("Frame")
+        self._auraFrame:SetScript("OnEvent", onAura)
+    end
+    for _, event in ipairs(EVENTS) do self._eventFrame:RegisterEvent(event) end
+    for _, event in ipairs(UNIT_EVENTS) do self._eventFrame:RegisterUnitEvent(event, "player") end
+    self.inCombat = InCombatLockdown()
+    self.restricted = FN:InRestrictiveEnvironment() or FN:IsMythicPlusChallengeActive()
+    self.bagCountsDirty = true
+    self:UpdateAuraRegistration()
+    self:RequestRefresh()
+end
+
+function CB:Disable()
+    self._eventFrame:UnregisterAllEvents()
+    self._auraFrame:UnregisterAllEvents()
+    self:HideAll()
+end
+
+function CB:Refresh()
+    self:UpdateAll()
+end
+
+NX:RegisterModule({
+    key = "buffs", title = "Clickable buffs", secure = true,
+    option = "interface.clickableBuffs.enabled", object = CB,
+})

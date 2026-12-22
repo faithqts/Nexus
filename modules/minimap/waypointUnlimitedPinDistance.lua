@@ -1,84 +1,25 @@
+-- Keeps the on-screen waypoint visible at any distance.
 local NX = Nexus
 NX.WaypointUnlimitedPinDistance = NX.WaypointUnlimitedPinDistance or {}
-local WUPD = NX.WaypointUnlimitedPinDistance
+local M = NX.WaypointUnlimitedPinDistance
+local original
 
-local updateAlphaHooked
-
-local function EnsureDB()
-    NX.DB.interface.waypointTracking = NX.DB.interface.waypointTracking or {}
-    if NX.DB.interface.waypointTracking.unlimitedMapPinDistance == nil then
-        NX.DB.interface.waypointTracking.unlimitedMapPinDistance = false
-    end
+local function targetAlpha()
+    if not NX.CVars:GetBool("showInGameNavigation") or not C_Navigation.HasValidScreenPosition() then return 0 end
+    return 1
 end
 
-local function IsNavigationEnabled()
-    return C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("showInGameNavigation") == "1"
+function M:Enable()
+    if not SuperTrackedFrame then return end
+    original = SuperTrackedFrame.GetTargetAlphaBaseValue
+    SuperTrackedFrame.GetTargetAlphaBaseValue = targetAlpha
 end
 
-local function IsEnabled()
-    return NX.DB
-        and NX.DB.interface
-        and NX.DB.interface.waypointTracking
-        and NX.DB.interface.waypointTracking.unlimitedMapPinDistance == true
+function M:Disable()
+    if original then SuperTrackedFrame.GetTargetAlphaBaseValue = original end
 end
 
-local function ReassertSuperTrackedAlpha(frame)
-    if not frame or not IsEnabled() then
-        return
-    end
-
-    if not IsNavigationEnabled() then
-        frame:SetAlpha(0)
-        return
-    end
-
-    if C_Navigation and C_Navigation.HasValidScreenPosition and not C_Navigation.HasValidScreenPosition() then
-        frame:SetAlpha(0)
-        return
-    end
-
-    frame:SetAlpha(1)
-end
-
-local function EnsureUpdateAlphaHook()
-    if updateAlphaHooked or not hooksecurefunc then
-        return
-    end
-
-    if SuperTrackedFrameMixin and SuperTrackedFrameMixin.UpdateAlpha then
-        hooksecurefunc(SuperTrackedFrameMixin, "UpdateAlpha", function(self)
-            ReassertSuperTrackedAlpha(self)
-        end)
-        updateAlphaHooked = true
-    elseif SuperTrackedFrame and SuperTrackedFrame.UpdateAlpha then
-        hooksecurefunc(SuperTrackedFrame, "UpdateAlpha", function(self)
-            ReassertSuperTrackedAlpha(self)
-        end)
-        updateAlphaHooked = true
-    end
-end
-
-function WUPD:Apply()
-    EnsureDB()
-
-    if not SuperTrackedFrame then
-        return
-    end
-
-    EnsureUpdateAlphaHook()
-
-    if SuperTrackedFrame.UpdateAlpha then
-        pcall(function()
-            SuperTrackedFrame:UpdateAlpha()
-        end)
-    end
-    ReassertSuperTrackedAlpha(SuperTrackedFrame)
-end
-
-function WUPD:Init()
-    self:Apply()
-end
-
-function WUPD:OnSettingsChanged()
-    self:Apply()
-end
+NX:RegisterModule({
+    key = "waypointDistance", page = "waypoints", title = "Show pins at any distance",
+    option = "interface.waypointTracking.unlimitedMapPinDistance", object = M,
+})

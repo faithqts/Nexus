@@ -1,36 +1,19 @@
-﻿local NX = Nexus
-
+local NX = Nexus
 NX.HideScreenshotStatus = NX.HideScreenshotStatus or {}
-
 local M = NX.HideScreenshotStatus
 
-function M:Apply()
-    if not NX.DB or not NX.DB.system.hideScreenshotStatus then return end
-    local enabled = NX.DB.system.hideScreenshotStatus.enabled == true
+local EVENTS = { "SCREENSHOT_STARTED", "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED" }
 
-    local actionStatus = _G.ActionStatus
-    if not actionStatus or not actionStatus.UnregisterEvent or not actionStatus.RegisterEvent then return end
-
-    if enabled then
-        actionStatus:UnregisterEvent("SCREENSHOT_STARTED")
-        actionStatus:UnregisterEvent("SCREENSHOT_SUCCEEDED")
-        actionStatus:UnregisterEvent("SCREENSHOT_FAILED")
-        if actionStatus.Hide then actionStatus:Hide() end
-        return
-    end
-
-    actionStatus:RegisterEvent("SCREENSHOT_STARTED")
-    actionStatus:RegisterEvent("SCREENSHOT_SUCCEEDED")
-    actionStatus:RegisterEvent("SCREENSHOT_FAILED")
+function M:Enable()
+    for _, event in ipairs(EVENTS) do ActionStatus:UnregisterEvent(event) end
+    ActionStatus:Hide()
 end
 
-function M:OnSettingsChanged()
-    self:Apply()
+function M:Disable()
+    for _, event in ipairs(EVENTS) do ActionStatus:RegisterEvent(event) end
 end
 
-function M:Init()
-    C_Timer.After(0, function()
-        self:Apply()
-    end)
-end
-
+NX:RegisterModule({
+    key = "screenshotStatus", page = "tweaks", title = "Hide the \"Screen Captured\" message",
+    option = "system.hideScreenshotStatus.enabled", object = M,
+})

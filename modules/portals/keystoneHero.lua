@@ -1,17 +1,22 @@
-﻿local NX = Nexus
+-- Dungeon portal buttons under the group finder window.
+local NX = Nexus
 NX.Portals = NX.Portals or {}
 local P = NX.Portals
 local FN = NX.Functions
 
 local WIDTH = 565
-local UPDATE_HZ = 2
-
-P.Anchor = P.Anchor or nil
-P.Buttons = P.Buttons or {}
-P.Ticker = P.Ticker or nil
-P.pendingRefresh = P.pendingRefresh or false
+local GLOBAL_COOLDOWN = 1.5
 
 P.List = {
+    { spellID = 1286807, spellName = "Path of the Worthy Aspirant", text = "DEN" },
+    { spellID = 1286812, spellName = "Path of Venomous Evolution", text = "FANG" },
+    { spellID = 1286801, spellName = "Path of the Blooming Verdure", text = "TBV" },
+    { spellID = 1286804, spellName = "Path of the Brutal Combatant", text = "VSA" },
+    { spellID = 1286828, spellName = "Path of the Sacred Temple", text = "TOS" },
+    { spellID = 1286831, spellName = "Path of the Slumbering Conqueror", text = "KR" },
+    { spellID = 1286809, spellName = "Path of the Devious Smuggler", text = "MR" },
+    { spellID = 393256, spellName = "Path of the Clutch Defender", text = "RLP" },
+
     { spellID = 1254572, spellName = "Path of Devoted Magistry", text = "MGT" },
     { spellID = 1254559, spellName = "Path of Cavernous Depths", text = "MAIS" },
     { spellID = 1254563, spellName = "Path of the Fractured Core", text = "NPX" },
@@ -93,719 +98,245 @@ P.List = {
     { spellID = 1239155, spellName = "Path of the All-Devouring", text = "MFO" },
 }
 
-local SEASON_MAP_TELEPORT_SPELLS = {
-    [118] = 1254555, -- Pit of Saron entrance map
-    [542] = 159898, -- Skyreach entrance map
-    [882] = 1254551, -- Seat of the Triumvirate entrance map
-    [2025] = 393273, -- Algeth'ar Academy entrance map
-    [2395] = 1254400, -- Windrunner Spire entrance map
-    [2405] = 1254563, -- Nexus-Point Xenas entrance map
-    [2424] = 1254572, -- Magisters' Terrace entrance map
-    [2437] = 1254559, -- Maisara Caverns entrance map
+-- Explicit pinned rotation; legacy portals remain available below the top row.
+local PINNED_TELEPORT_SPELLS = {
+    [1286807] = true, -- DEN
+    [1286812] = true, -- FANG
+    [1286801] = true, -- TBV
+    [1286804] = true, -- VSA
+    [1286828] = true, -- TOS
+    [1286831] = true, -- KR
+    [1286809] = true, -- MR
+    [393256] = true, -- RLP
 }
 
-local SEASON_NAME_TELEPORT_SPELLS = {
-    ["algethar academy"] = 393273,
-    ["algeth ar academy"] = 393273,
-    ["magisters terrace"] = 1254572,
-    ["magister s terrace"] = 1254572,
-    ["maisara caverns"] = 1254559,
-    ["nexus point xenas"] = 1254563,
-    ["pit of saron"] = 1254555,
-    ["seat of the triumvirate"] = 1254551,
-    ["skyreach"] = 159898,
-    ["windrunner spire"] = 1254400,
-}
+local buttons = {}
+local frame, hookedHost, builtFor, updateQueued
 
-local function NormalizeDungeonName(name)
-    local text = string.lower(tostring(name or ""))
-    text = text:gsub("[`]", "'")
-    text = text:gsub("[%p]", " ")
-    text = text:gsub("%s+", " ")
-    text = text:match("^%s*(.-)%s*$") or ""
-    return text
+local function config()
+    return NX.DB.portals
 end
 
-local function EnsureChallengesLoaded()
-    if not C_AddOns then
-        return
-    end
-
-    local isLoaded = C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_ChallengesUI")
-    if isLoaded then
-        return
-    end
-
-    if C_AddOns.LoadAddOn then
-        C_AddOns.LoadAddOn("Blizzard_ChallengesUI")
-    end
+local function isKnown(entry)
+    return C_SpellBook.IsSpellKnown(entry.spellID)
 end
 
-local function IsSpellKnownForPlayer(spellID)
-    if not spellID then return false end
-    if IsPlayerSpell and IsPlayerSpell(spellID) then
-        return true
-    end
-    if C_Spell and C_Spell.IsSpellKnown then
-        return C_Spell.IsSpellKnown(spellID)
-    end
-    return false
-end
-
-local function GetSpellLabel(spellID, fallbackName, fallbackText)
-    local name, icon
-
-    if C_Spell then
-        if C_Spell.GetSpellName then
-            name = C_Spell.GetSpellName(spellID)
-        end
-        if C_Spell.GetSpellTexture then
-            icon = C_Spell.GetSpellTexture(spellID)
-        end
-        if (not name or not icon) and C_Spell.GetSpellInfo then
-            local info = C_Spell.GetSpellInfo(spellID)
-            if info then
-                name = name or info.name
-                icon = icon or info.iconID
-            end
+-- Some dungeons have one portal per faction or expansion. Show the known one.
+local function chooseEntries()
+    local chosen, order = {}, {}
+    for _, entry in ipairs(P.List) do
+        local current = chosen[entry.text]
+        if not current then
+            chosen[entry.text] = entry
+            order[#order + 1] = entry.text
+        elseif not isKnown(current) and isKnown(entry) then
+            chosen[entry.text] = entry
         end
     end
 
-    if name then
-        return name, icon or 134400
-    end
-
-    return (fallbackName or fallbackText or ("Spell " .. tostring(spellID))), icon or 134400
-end
-
-local function GetSpellCooldownCompat(spellID)
-    if C_Secrets and C_Secrets.ShouldSpellCooldownBeSecret then
-        local ok, isSecret = pcall(C_Secrets.ShouldSpellCooldownBeSecret, spellID)
-        if ok and isSecret then
-            return nil, nil, nil
+    local pinned, legacy = {}, {}
+    for _, text in ipairs(order) do
+        local entry = chosen[text]
+        if PINNED_TELEPORT_SPELLS[entry.spellID] then
+            pinned[#pinned + 1] = entry
+        elseif config().showLegacyPortals and isKnown(entry) then
+            legacy[#legacy + 1] = entry
         end
     end
-
-    if C_Spell and C_Spell.GetSpellCooldown then
-        local cd = C_Spell.GetSpellCooldown(spellID)
-        if cd then
-            return cd.startTime, cd.duration, cd.modRate
-        end
-    end
-
-    return 0, 0, 1
-end
-
-local function ClearCooldownCompat(cooldownFrame)
-    if not cooldownFrame then return end
-
-    if cooldownFrame.Clear then
-        pcall(cooldownFrame.Clear, cooldownFrame)
-        return
-    end
-
-    pcall(cooldownFrame.SetCooldown, cooldownFrame, 0, 0, 1)
-end
-
-local function TrySetCooldownCompat(cooldownFrame, start, duration, modRate)
-    if not cooldownFrame then return false end
-
-    local ok = pcall(cooldownFrame.SetCooldown, cooldownFrame, start, duration, modRate or 1)
-
-    if ok then
-        return true
-    end
-
-    ClearCooldownCompat(cooldownFrame)
-    return false
-end
-
-local function BuildNoCombatCastMacro(spellID, spellName)
-    local castName = spellName
-    if (not castName or castName == "") and spellID and C_Spell and C_Spell.GetSpellName then
-        castName = C_Spell.GetSpellName(spellID)
-    end
-
-    if castName and castName ~= "" then
-        return "/cast [nocombat] " .. castName
-    end
-
-    return nil
-end
-
-local function BuildEquivalentSuppressionMap(entries)
-    local groups = {}
-
-    for i, entry in ipairs(entries) do
-        if entry and entry.text then
-            local key = tostring(entry.text)
-            local group = groups[key]
-            if not group then
-                group = {}
-                groups[key] = group
-            end
-            group[#group + 1] = i
-        end
-    end
-
-    local suppress = {}
-    for _, indices in pairs(groups) do
-        if #indices > 1 then
-            local chosen = indices[1]
-            for _, idx in ipairs(indices) do
-                local entry = entries[idx]
-                if entry and entry.spellID and IsSpellKnownForPlayer(entry.spellID) then
-                    chosen = idx
-                    break
-                end
-            end
-
-            for _, idx in ipairs(indices) do
-                if idx ~= chosen then
-                    suppress[idx] = true
-                end
-            end
-        end
-    end
-
-    return suppress
-end
-
-local function GetCurrentSeasonKey()
-    if C_MythicPlus and C_MythicPlus.GetCurrentSeason then
-        local season = C_MythicPlus.GetCurrentSeason()
-        if season ~= nil then
-            return tostring(season)
-        end
-    end
-
-    return "unknown"
-end
-
-function P:ApplySeasonSet()
-    local seasonSet = self._seasonSet
-    for _, entry in ipairs(self.List) do
-        entry.pinned = seasonSet and seasonSet[entry.spellID] == true or false
-    end
-end
-
-function P:RefreshSeasonSet(force)
-    local seasonKey = GetCurrentSeasonKey()
-    if not force and self._seasonKey == seasonKey and self._seasonSet then
-        self:ApplySeasonSet()
-        return
-    end
-
-    local seasonSet = {}
-
-    if C_ChallengeMode and C_ChallengeMode.GetMapTable and C_ChallengeMode.GetMapUIInfo then
-        local mapTable = C_ChallengeMode.GetMapTable()
-        if type(mapTable) == "table" then
-            for _, challengeMapID in ipairs(mapTable) do
-                local name, _, _, _, _, mapID = C_ChallengeMode.GetMapUIInfo(challengeMapID)
-                local spellID = (mapID and SEASON_MAP_TELEPORT_SPELLS[mapID]) or SEASON_NAME_TELEPORT_SPELLS[NormalizeDungeonName(name)]
-                if spellID then
-                    seasonSet[spellID] = true
-                end
-            end
-        end
-    end
-
-    self._seasonKey = seasonKey
-    self._seasonSet = seasonSet
-    self:ApplySeasonSet()
-end
-
-local function IsSafeToRenderPortals()
-    if FN and FN.PassesCommonNonCombatRules and not FN:PassesCommonNonCombatRules() then
-        return false
-    end
-
-    if IsInInstance then
-        local inInstance, instanceType = IsInInstance()
-        if inInstance and instanceType == "raid" then
-            return false
-        end
-    end
-
-    return true
-end
-
-function P:EnsureDB()
-    NX.DB = NX.DB or {}
-    NX.DB.portals = NX.DB.portals or {}
-    local db = NX.DB.portals
-
-    if db.enabled == nil then db.enabled = true end
-    if db.showLegacyPortals == nil then db.showLegacyPortals = true end
-    if db.anchorX == nil then db.anchorX = 0 end
-    if db.anchorY == nil then db.anchorY = -35 end
-    if db.topRowMax == nil then db.topRowMax = 8 end
-    if db.topRowHeightPct == nil then db.topRowHeightPct = 80 end
-    if db.perRow == nil then db.perRow = 12 end
-    if db.smallRowHeightPct == nil then db.smallRowHeightPct = 80 end
-    if db.spacing == nil then db.spacing = 2 end
-end
-
-function P:IsEnabled()
-    self:EnsureDB()
-    return NX.DB.portals.enabled ~= false
-end
-
-function P:HideAll()
-    self:StopTicker()
-
-    if InCombatLockdown() then
-        self.pendingRefresh = true
-        return
-    end
-
-    if self.Anchor then
-        self.Anchor:Hide()
-    end
-
-    for _, btn in ipairs(self.Buttons) do
-        btn:Hide()
-    end
-end
-
-function P:GetConfig()
-    self:EnsureDB()
-    local db = NX.DB.portals
-
-    local cfg = {}
-    cfg.anchorX = FN:ClampNumber(math.floor((tonumber(db.anchorX) or 0) + 0.5), -500, 500)
-    cfg.anchorY = FN:ClampNumber(math.floor((tonumber(db.anchorY) or -35) + 0.5), -500, 500)
-    cfg.showLegacyPortals = (db.showLegacyPortals ~= false)
-    cfg.topRowMax = FN:ClampNumber(math.floor((tonumber(db.topRowMax) or 8) + 0.5), 6, 8)
-    cfg.topRowHeightPct = FN:ClampNumber(math.floor((tonumber(db.topRowHeightPct) or 80) + 0.5), 1, 100)
-    cfg.perRow = FN:ClampNumber(math.floor((tonumber(db.perRow) or 12) + 0.5), 8, 12)
-    cfg.smallRowHeightPct = FN:ClampNumber(math.floor((tonumber(db.smallRowHeightPct) or 80) + 0.5), 1, 100)
-
-    local spacing = tonumber(db.spacing) or 2
-    spacing = math.floor((spacing * 10) + 0.5) / 10
-    cfg.spacing = FN:ClampNumber(spacing, 0, 5)
-
-    return cfg
-end
-
-function P:IsHostVisible()
-    if self.Anchor and self.Anchor.IsVisible and self.Anchor:IsVisible() then
-        return true
-    end
-
-    local parent = PVEFrame or ChallengesFrame
-    return parent and parent.IsVisible and parent:IsVisible() or false
-end
-
-function P:ApplyCombatVisibilityDriver()
-    if self.Anchor and not self._combatVisibilityDriverRegistered then
-        if RegisterStateDriver then
-            RegisterStateDriver(self.Anchor, "visibility", "[combat] hide; show")
-            self._combatVisibilityDriverRegistered = true
-        elseif RegisterAttributeDriver then
-            RegisterAttributeDriver(self.Anchor, "state-visibility", "[combat] hide; show")
-            self._combatVisibilityDriverRegistered = true
-        end
-    end
-end
-
-function P:InstallVisibilityHooks(parent)
-    self._visibilityHookedParents = self._visibilityHookedParents or {}
-
-    if self.Anchor and self.Anchor.HookScript and not self._anchorVisibilityHooked then
-        self._anchorVisibilityHooked = true
-        self.Anchor:HookScript("OnShow", function()
-            P:StartTicker()
-            P:UpdateCooldowns()
-        end)
-        self.Anchor:HookScript("OnHide", function()
-            P:StopTicker()
-        end)
-    end
-
-    if parent and parent.HookScript and not self._visibilityHookedParents[parent] then
-        self._visibilityHookedParents[parent] = true
-        parent:HookScript("OnShow", function()
-            P:StartTicker()
-            P:UpdateCooldowns()
-        end)
-        parent:HookScript("OnHide", function()
-            P:StopTicker()
-        end)
-    end
-end
-
-function P:CreateAnchor(cfg)
-    local parent = PVEFrame or ChallengesFrame
-    if not parent then return false end
-
-    if not self.Anchor then
-        self.Anchor = CreateFrame("Frame", nil, parent)
-    else
-        self.Anchor:SetParent(parent)
-    end
-    self:ApplyCombatVisibilityDriver()
-    self:InstallVisibilityHooks(parent)
-
-    self.Anchor:ClearAllPoints()
-    self.Anchor:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", cfg.anchorX, cfg.anchorY)
-    self.Anchor:SetSize(WIDTH, 300)
-
-    return true
-end
-
-function P:BuildButtons()
-    if not self.Anchor then return end
-    local suppressByIndex = BuildEquivalentSuppressionMap(self.List)
-
-    for i, entry in ipairs(self.List) do
-        local btn = self.Buttons[i]
-        if not btn then
-            btn = CreateFrame("Button", nil, self.Anchor, "SecureActionButtonTemplate")
-            btn:EnableMouse(true)
-            btn:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
-            btn:SetScript("OnEnter", function(self)
-                if not GameTooltip then return end
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-
-                local spellID = self.spellID
-                local spellName = nil
-                if spellID then
-                    spellName = select(1, GetSpellLabel(spellID, self.entry and self.entry.spellName, self.entry and self.entry.text))
-                end
-                spellName = spellName or (self.entry and self.entry.spellName) or ("Spell " .. tostring(spellID or 0))
-
-                GameTooltip:AddLine(spellName, 1, 1, 1, true)
-                if spellID then
-                    GameTooltip:AddLine("Spell ID: " .. spellID)
-                    GameTooltip:AddLine(" ")
-                    GameTooltip:SetHyperlink("|cff71d5ff|Hspell:" .. spellID .. "|h[" .. spellName .. "]|h|r")
-                end
-                GameTooltip:Show()
-            end)
-            btn:SetScript("OnLeave", function()
-                if GameTooltip then
-                    GameTooltip:Hide()
-                end
-            end)
-            btn:SetAttribute("type", "macro")
-            btn:SetAttribute("type1", "macro")
-
-            btn.Icon = btn:CreateTexture(nil, "BACKGROUND")
-            btn.Icon:SetAllPoints()
-
-            btn.Cooldown = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
-            btn.Cooldown:SetAllPoints()
-            if btn.Cooldown.SetMouseClickEnabled then
-                btn.Cooldown:SetMouseClickEnabled(false)
-            else
-                btn.Cooldown:EnableMouse(false)
-            end
-
-            btn.Text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-            btn.Text:SetPoint("BOTTOM", btn, "BOTTOM", 0, 2)
-            btn.Text:SetTextColor(1, 1, 1, 1)
-            if FN and FN.ApplyAddonFont then
-                FN:ApplyAddonFont(btn.Text, 16, "OUTLINE")
-            end
-            btn.Text:SetShadowColor(0, 0, 0, 1)
-            btn.Text:SetShadowOffset(1, -1)
-
-            self.Buttons[i] = btn
-        end
-
-        if suppressByIndex[i] then
-            btn.entry = nil
-            btn.spellID = nil
-            btn:Hide()
-        else
-            btn.entry = entry
-            btn.spellID = entry.spellID
-            local realName, icon = GetSpellLabel(entry.spellID, entry.spellName, entry.text)
-            local macroText = BuildNoCombatCastMacro(entry.spellID, realName or entry.spellName)
-            btn:SetAttribute("macrotext", macroText)
-            btn:SetAttribute("macrotext1", macroText)
-            btn.Icon:SetTexture(icon)
-            btn.Text:SetText(entry.text or realName)
-            btn.Text:SetTextColor(1, 1, 1, 1)
-            if FN and FN.ApplyAddonFont then
-                FN:ApplyAddonFont(btn.Text, 16, "OUTLINE")
-            end
-            btn.Text:SetShadowColor(0, 0, 0, 1)
-            btn.Text:SetShadowOffset(1, -1)
-            btn:Show()
-        end
-    end
-
-    for i = #self.List + 1, #self.Buttons do
-        if self.Buttons[i] then
-            self.Buttons[i]:Hide()
-        end
-    end
-end
-
-function P:GetOrderedButtons(cfg)
-    local pinned = {}
-    local normal = {}
-
-    for _, btn in ipairs(self.Buttons) do
-        local e = btn.entry
-        if btn:IsShown() and e and e.spellID then
-            local known = IsSpellKnownForPlayer(e.spellID)
-            if e.pinned then
-                pinned[#pinned + 1] = btn
-            elseif cfg.showLegacyPortals and known then
-                normal[#normal + 1] = btn
-            end
-        end
-    end
-
-    table.sort(pinned, function(a, b)
-        return (a.entry.text or "") < (b.entry.text or "")
-    end)
-    while #pinned > cfg.topRowMax do
+    table.sort(pinned, function(a, b) return a.text < b.text end)
+    while #pinned > config().topRowMax do
         local moved = table.remove(pinned)
-        if moved and moved.entry and IsSpellKnownForPlayer(moved.entry.spellID) then
-            table.insert(normal, 1, moved)
-        end
+        if isKnown(moved) then table.insert(legacy, 1, moved) end
     end
-
-    return pinned, normal
+    return pinned, legacy
 end
 
-function P:ApplyButtonVisualState(btn)
-    local entry = btn and btn.entry
-    local known = entry and entry.spellID and IsSpellKnownForPlayer(entry.spellID)
+local function getButton(index)
+    local button = buttons[index]
+    if button then return button end
+    button = CreateFrame("Button", nil, P.Anchor, "SecureActionButtonTemplate")
+    button:EnableMouse(true)
+    button:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+    button:SetAttribute("type", "macro")
+    button:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetSpellByID(self.entry.spellID)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    if btn.Icon and btn.Icon.SetDesaturated then
-        btn.Icon:SetDesaturated(not known)
-    end
-
-    if btn.Icon and btn.Icon.SetVertexColor then
-        if known then
-            btn.Icon:SetVertexColor(1, 1, 1, 1)
-        else
-            btn.Icon:SetVertexColor(0.55, 0.55, 0.55, 1)
-        end
-    end
-
-    if btn.Text then
-        btn.Text:SetText(entry.text or "")
-    end
-
-    btn:Show()
+    button.Icon = button:CreateTexture(nil, "BACKGROUND")
+    button.Icon:SetAllPoints()
+    button.Cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+    button.Cooldown:SetAllPoints()
+    button.Cooldown:SetMouseClickEnabled(false)
+    button.Cooldown:SetScript("OnCooldownDone", function() button.Text:Show() end)
+    button.Text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    button.Text:SetPoint("BOTTOM", 0, 2)
+    button.Text:SetTextColor(1, 1, 1)
+    button.Text:SetShadowColor(0, 0, 0)
+    button.Text:SetShadowOffset(1, -1)
+    buttons[index] = button
+    return button
 end
 
-function P:Layout()
-    if not self.Anchor then return end
-
-    local cfg = self:GetConfig()
-    local pinned, normal = self:GetOrderedButtons(cfg)
-    local visible = {}
-
-    local spacing = cfg.spacing
-    local topSlots = cfg.topRowMax
-    local perRow = cfg.perRow
-
-    local wTop = (WIDTH - ((topSlots - 1) * spacing)) / topSlots
-    local hTop = wTop * (cfg.topRowHeightPct / 100)
-
-    local wSmall = (WIDTH - ((perRow - 1) * spacing)) / perRow
-    local hSmall = wSmall * (cfg.smallRowHeightPct / 100)
-    local topCount = #pinned
-    local topWidth = (topCount * wTop) + (math.max(topCount - 1, 0) * spacing)
-    local topStartX = (WIDTH - topWidth) * 0.5
-
-    for i, btn in ipairs(pinned) do
-        btn:SetSize(wTop, hTop)
-
-        local x = topStartX + ((i - 1) * (wTop + spacing))
-
-        btn:ClearAllPoints()
-        btn:SetPoint("TOPLEFT", self.Anchor, "TOPLEFT", x, 0)
-        btn:Show()
-        visible[btn] = true
-    end
-
-    local normalCount = #normal
-    for idx, btn in ipairs(normal) do
-        btn:SetSize(wSmall, hSmall)
-
-        local col = ((idx - 1) % perRow) + 1
-        local row = math.floor((idx - 1) / perRow)
-        local rowCount = math.min(perRow, normalCount - (row * perRow))
-        local rowWidth = (rowCount * wSmall) + (math.max(rowCount - 1, 0) * spacing)
-        local rowStartX = (WIDTH - rowWidth) * 0.5
-
-        local x = rowStartX + ((col - 1) * (wSmall + spacing))
-        local y = -(hTop + spacing + (row * (hSmall + spacing)))
-
-        btn:ClearAllPoints()
-        btn:SetPoint("TOPLEFT", self.Anchor, "TOPLEFT", x, y)
-        btn:Show()
-        visible[btn] = true
-    end
-
-    for _, btn in ipairs(self.Buttons) do
-        if visible[btn] and btn.entry and btn.entry.spellID then
-            self:ApplyButtonVisualState(btn)
-        else
-            btn:Hide()
-        end
-    end
-
-    local normalRows = math.ceil(#normal / perRow)
-    local totalHeight = hTop
-    if normalRows > 0 then
-        totalHeight = totalHeight + spacing + (normalRows * hSmall) + ((normalRows - 1) * spacing)
-    end
-    self.Anchor:SetSize(WIDTH, math.max(totalHeight, hTop))
+local function showEntry(index, entry, x, y, width, height)
+    local button = getButton(index)
+    button.entry, button.known = entry, isKnown(entry)
+    local name = C_Spell.GetSpellName(entry.spellID) or entry.spellName
+    button:SetAttribute("macrotext", "/cast [nocombat] " .. name)
+    button.Icon:SetTexture(C_Spell.GetSpellTexture(entry.spellID) or 134400)
+    button.Icon:SetDesaturated(not button.known)
+    local shade = button.known and 1 or 0.55
+    button.Icon:SetVertexColor(shade, shade, shade)
+    FN:ApplyAddonFont(button.Text, 16, "OUTLINE")
+    button.Text:SetText(entry.text)
+    button:SetSize(width, height)
+    button:ClearAllPoints()
+    button:SetPoint("TOPLEFT", x, y)
+    button:Show()
 end
 
-function P:UpdateCooldowns()
-    if InCombatLockdown and InCombatLockdown() then
-        for _, btn in ipairs(self.Buttons) do
-            if btn:IsShown() and btn.Text and btn.entry then
-                btn.Text:SetText(btn.entry.text or "")
-            end
-        end
-        return
+local function layout(pinned, legacy)
+    local db = config()
+    local spacing = db.spacing
+    local topWidth = (WIDTH - (db.topRowMax - 1) * spacing) / db.topRowMax
+    local topHeight = topWidth * db.topRowHeightPct / 100
+    local smallWidth = (WIDTH - (db.perRow - 1) * spacing) / db.perRow
+    local smallHeight = smallWidth * db.smallRowHeightPct / 100
+
+    local start = (WIDTH - #pinned * topWidth - math.max(#pinned - 1, 0) * spacing) / 2
+    for index, entry in ipairs(pinned) do
+        showEntry(index, entry, start + (index - 1) * (topWidth + spacing), 0, topWidth, topHeight)
     end
+    for index, entry in ipairs(legacy) do
+        local row, column = math.floor((index - 1) / db.perRow), (index - 1) % db.perRow
+        local count = math.min(db.perRow, #legacy - row * db.perRow)
+        local left = (WIDTH - count * smallWidth - (count - 1) * spacing) / 2
+        showEntry(#pinned + index, entry, left + column * (smallWidth + spacing),
+            -(topHeight + spacing + row * (smallHeight + spacing)), smallWidth, smallHeight)
+    end
+    for index = #pinned + #legacy + 1, #buttons do buttons[index]:Hide() end
 
-    for _, btn in ipairs(self.Buttons) do
-        local known = btn.spellID and IsSpellKnownForPlayer(btn.spellID)
-        if btn:IsShown() and btn.spellID and known then
-            local start, duration, modRate = GetSpellCooldownCompat(btn.spellID)
-            if start ~= nil and duration ~= nil then
-                local cooldownApplied = TrySetCooldownCompat(btn.Cooldown, start, duration, modRate)
+    local rows = math.ceil(#legacy / db.perRow)
+    P.Anchor:SetSize(WIDTH, topHeight + rows * (smallHeight + spacing))
+end
 
-                local hasSpellCooldown = false
-                if cooldownApplied then
-                    hasSpellCooldown = (start > 0) and (duration > 1.5)
-                else
-                    hasSpellCooldown = false
-                end
-
-                if btn.Text then
-                    if hasSpellCooldown then
-                        btn.Text:SetText("")
-                    else
-                        btn.Text:SetText((btn.entry and btn.entry.text) or "")
-                    end
-                end
+local function updateCooldowns()
+    for _, button in ipairs(buttons) do
+        if button:IsShown() then
+            local info = button.known and not C_Secrets.ShouldSpellCooldownBeSecret(button.entry.spellID)
+                and C_Spell.GetSpellCooldown(button.entry.spellID)
+            if info and info.isActive and info.duration > GLOBAL_COOLDOWN then
+                button.Cooldown:SetCooldown(info.startTime, info.duration, info.modRate)
+                button.Text:Hide()
             else
-                ClearCooldownCompat(btn.Cooldown)
-                if btn.Text then
-                    btn.Text:SetText((btn.entry and btn.entry.text) or "")
-                end
-            end
-        elseif btn.Cooldown then
-            ClearCooldownCompat(btn.Cooldown)
-            if btn.Text and btn.entry and btn.entry.text then
-                btn.Text:SetText(btn.entry.text)
+                button.Cooldown:Clear()
+                button.Text:Show()
             end
         end
     end
 end
 
-function P:UpdateAll()
-    if not IsSafeToRenderPortals() then
-        self.pendingRefresh = true
-        self:HideAll()
-        return
-    end
-
-    self:EnsureDB()
-    if not self:IsEnabled() then
-        self:HideAll()
-        return
-    end
-
-    local cfg = self:GetConfig()
-    EnsureChallengesLoaded()
-    self:RefreshSeasonSet()
-    if not self:CreateAnchor(cfg) then return end
-    self.Anchor:Show()
-
-    self:BuildButtons()
-    self:Layout()
-    self:UpdateCooldowns()
-    self:StartTicker()
+-- Buttons are only rebuilt when a known portal or a setting has changed.
+local function signature(pinned, legacy)
+    local parts = {}
+    for _, entry in ipairs(pinned) do parts[#parts + 1] = entry.spellID .. (isKnown(entry) and "+" or "-") end
+    parts[#parts + 1] = "|"
+    for _, entry in ipairs(legacy) do parts[#parts + 1] = entry.spellID end
+    return table.concat(parts, " ")
 end
 
-function P:StartTicker()
-    if self.Ticker then
-        return
-    end
+local function canShow()
+    if not FN:PassesCommonNonCombatRules() then return false end
+    local _, instanceType = IsInInstance()
+    return instanceType ~= "raid"
+end
 
-    if not self:IsEnabled() or not self:IsHostVisible() then
-        return
+local function setShown(shown)
+    if not P.Anchor or P.shown == shown then return end
+    P.shown = shown
+    if shown then
+        RegisterStateDriver(P.Anchor, "visibility", "[combat] hide; show")
+    else
+        UnregisterStateDriver(P.Anchor, "visibility")
+        P.Anchor:Hide()
     end
+end
 
-    local interval = 1 / math.max(1, UPDATE_HZ)
-    self.Ticker = C_Timer.NewTicker(interval, function()
-        if not IsSafeToRenderPortals() then
-            self.pendingRefresh = true
-            self:HideAll()
-            return
-        end
-        self:UpdateCooldowns()
+function P:Update()
+    -- The state driver hides the buttons in combat. PLAYER_REGEN_ENABLED brings us back here.
+    if InCombatLockdown() then return end
+    if not NX:IsModuleEnabled("portals") or not canShow() then return setShown(false) end
+
+    if not self.Anchor then self.Anchor = CreateFrame("Frame", nil, PVEFrame) end
+    local pinned, legacy = chooseEntries()
+    local key = signature(pinned, legacy)
+    if key ~= builtFor then
+        self.Anchor:ClearAllPoints()
+        self.Anchor:SetPoint("TOPLEFT", PVEFrame, "BOTTOMLEFT", config().anchorX, config().anchorY)
+        layout(pinned, legacy)
+        builtFor = key
+    end
+    setShown(true)
+    updateCooldowns()
+end
+
+local function queueUpdate()
+    if updateQueued then return end
+    updateQueued = true
+    C_Timer.After(0.1, function()
+        updateQueued = nil
+        if PVEFrame:IsShown() then P:Update() end
     end)
 end
 
-function P:StopTicker()
-    if self.Ticker then
-        self.Ticker:Cancel()
-        self.Ticker = nil
+local function onEvent(_, event)
+    if event == "SPELL_UPDATE_COOLDOWN" then
+        if P.shown then updateCooldowns() end
+    else
+        queueUpdate()
     end
 end
 
-function P:Init()
-    self:EnsureDB()
-    self:UpdateAll()
-    if not self:IsEnabled() then
-        self:StopTicker()
+-- Nothing is built, and no events are used, until the window is open.
+local function onHostShown()
+    if not NX:IsModuleEnabled("portals") then return end
+    for _, event in ipairs({ "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "SPELL_UPDATE_COOLDOWN" }) do
+        frame:RegisterEvent(event)
     end
+    P:Update()
 end
 
-function P:OnSettingsChanged()
-    self:EnsureDB()
-    if not self:IsEnabled() then
-        self:StopTicker()
-    end
-    self:UpdateAll()
+function P:HookHost()
+    if hookedHost then return end
+    hookedHost = true
+    PVEFrame:HookScript("OnShow", onHostShown)
+    PVEFrame:HookScript("OnHide", function() frame:UnregisterAllEvents() end)
 end
 
-function P:OnEvent(event, ...)
-    if event == "CHALLENGE_MODE_MAPS_UPDATE" then
-        self:RefreshSeasonSet(true)
-        self:UpdateAll()
-        return
+function P:Enable()
+    if not frame then
+        frame = CreateFrame("Frame")
+        frame:SetScript("OnEvent", onEvent)
     end
-
-    if event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" or event == "CHALLENGE_MODE_START" or event == "CHALLENGE_MODE_COMPLETED" or event == "CHALLENGE_MODE_RESET" or event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
-        self:UpdateAll()
-        return
-    end
-
-    if event == "ADDON_LOADED" and ... == "Blizzard_ChallengesUI" then
-        self:RefreshSeasonSet(true)
-        self:UpdateAll()
-        return
-    end
-
-    if event == "PLAYER_REGEN_ENABLED" then
-        if self.pendingRefresh then
-            self.pendingRefresh = false
-            self:UpdateAll()
-        end
-        return
-    end
-
-    if event == "PLAYER_REGEN_DISABLED" then
-        self.pendingRefresh = true
-        self:UpdateCooldowns()
-        return
-    end
+    FN:OnAddOnLoaded("Blizzard_GroupFinder", function()
+        P:HookHost()
+        if PVEFrame:IsShown() then onHostShown() end
+    end)
 end
+
+function P:Disable()
+    frame:UnregisterAllEvents()
+    setShown(false)
+end
+
+function P:Refresh()
+    builtFor = nil
+    if PVEFrame and PVEFrame:IsShown() then self:Update() end
+end
+
+NX:RegisterModule({
+    key = "portals", title = "Dungeon portals", secure = true,
+    option = "portals.enabled", object = P,
+})

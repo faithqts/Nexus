@@ -4,3 +4,5 @@
 .vscode/
 references/
 .git/*
+dist/
+__pycache__/

@@ -1,13 +1,11 @@
-﻿Nexus = Nexus or {}
+Nexus = Nexus or {}
 local NX = Nexus
-
-NX.Constants = NX.Constants or {}
-NX.Constants.VAULT_SPELL_ID = 449976
-NX.Constants.VAULT_OFFSET_X = 0
+NX.routesAvailable = APR and APR.RouteQuestStepList and APR.EXPANSIONS and APR.CATEGORIES
+    and LibStub("HereBeDragons-2.0", true) ~= nil
 
 NX.name = "Nexus"
 
-NexusDB = NexusDB or {}
+NexusSuiteDB = NexusSuiteDB or {}
 
 local defaults = {
     common = {
@@ -24,9 +22,6 @@ local defaults = {
         panel = {
             moveSettingsPanel = true,
         },
-        voicePack = {
-            actor = "xalatath",
-        },
     },
 
     media = {
@@ -40,13 +35,15 @@ local defaults = {
             enabled = false,
             anchorX = 0,
             anchorY = 0,
-            positionUnlocked = false,
             fontSize = 48,
             flashing = true,
         },
     },
 
     automation = {
+        mysteriousFortuneBags = {
+            enabled = false,
+        },
         achievementScreenshot = {
             enabled = false,
             delaySeconds = 0.5,
@@ -54,6 +51,8 @@ local defaults = {
         cinematics = {
             autoSkip = false,
             quickSkip = false,
+            scenes = "never",
+            movies = "never",
         },
     },
 
@@ -91,7 +90,6 @@ local defaults = {
             enabled = false,
             anchorX = 0,
             anchorY = 0,
-            positionUnlocked = false,
             fontSize = 48,
             threshold = 20,
             flashing = true,
@@ -122,6 +120,10 @@ local defaults = {
             hideBackground = true,
             hideTitle = true,
         },
+        coordinates = {
+            map = false,
+            minimap = false,
+        },
         waypointTracking = {
             autoTrackMapPins = true,
             unlimitedMapPinDistance = false,
@@ -132,7 +134,6 @@ local defaults = {
             zoomoutEnabled = false,
             zoomoutDelaySeconds = 3,
             zoomoutTargetZoom = 0,
-            enhancedResourceIconsMode = "default",
         },
         clickableBuffs = {
             enabled = false,
@@ -147,7 +148,7 @@ local defaults = {
 
     system = {
         autoPlaceSpells = {
-            enabled = false,
+            enabled = true,
         },
         catalyst = {
             enabled = true,
@@ -173,8 +174,9 @@ local defaults = {
             replaceEnchant = true,
             acceptSockets = true,
         },
+        -- These follow Blizzard's CVars. A new profile copies the current CVar values.
         autoDismount = {
-            enabled = false,
+            enabled = true,
             flying = false,
         },
         questTrackerState = {
@@ -206,7 +208,6 @@ local defaults = {
             textSize = 22,
             anchorX = 0,
             anchorY = 220,
-            positionUnlocked = false,
         },
         moxieOnProfessionFrame = {
             enabled = true,
@@ -222,7 +223,6 @@ local defaults = {
             color = "#FFD133",
             anchorX = 0,
             anchorY = 300,
-            positionUnlocked = false,
         },
     },
 
@@ -230,7 +230,6 @@ local defaults = {
         enabled = false,
         anchorX = 0,
         anchorY = 0,
-        positionUnlocked = false,
         style = "VERTICAL",
         textAlignment = "LEFT",
         textGrowthDirection = "DOWN",
@@ -246,6 +245,7 @@ local defaults = {
 
     portals = {
         enabled = false,
+        showLegacyPortals = true,
         anchorX = 0,
         anchorY = -35,
         topRowMax = 8,
@@ -254,6 +254,72 @@ local defaults = {
         smallRowHeightPct = 80,
         spacing = 2,
     },
+
+    merchant = {
+        sellJunk = false,
+        repair = false,
+    },
+
+    turnIn = {
+        enabled = false,
+        quests = "daily",
+        trivial = false,
+        completeOnly = false,
+        bypassKey = "SHIFT",
+        share = false,
+        showIcons = true,
+        skippedQuests = {},
+        skippedNPCs = {},
+        rewardText = true,
+        reward = "none",
+        fallbackToValue = false,
+        autoEquip = false,
+        tournament = "purse",
+        skipRelics = true,
+        skipArtifactPower = true,
+        weapon = {
+            ["0"] = false,
+            ["1"] = false,
+            ["4"] = false,
+            ["5"] = false,
+            ["6"] = false,
+            ["7"] = false,
+            ["8"] = false,
+            ["9"] = false,
+            ["10"] = false,
+            ["15"] = false,
+            ranged = false,
+        },
+        armorType = "none",
+        armor = { shield = false, jewelry = false, offhand = false, cloak = false },
+        stat = {
+            ITEM_MOD_STRENGTH_SHORT = false,
+            ITEM_MOD_AGILITY_SHORT = false,
+            ITEM_MOD_INTELLECT_SHORT = false,
+        },
+        secondary = {
+            ITEM_MOD_CRIT_RATING_SHORT = false,
+            ITEM_MOD_HASTE_RATING_SHORT = false,
+            ITEM_MOD_MASTERY_RATING_SHORT = false,
+            ITEM_MOD_VERSATILITY = false,
+            ITEM_MOD_CR_LIFESTEAL_SHORT = false,
+            ITEM_MOD_SPELL_POWER_SHORT = false,
+        },
+        darkmoonTravel = true,
+        darkmoonCannon = true,
+        darkmoonGames = true,
+        healBattlePets = false,
+        kyrianSteward = false,
+        covenantSwap = false,
+    },
+
+    worldGold = true,
+    delveWarningEnabled = true,
+    delveWarning = {
+        anchorX = 0,
+        anchorY = 0,
+    },
+    layout = {},
 }
 
 NX.Defaults = defaults
@@ -274,58 +340,57 @@ end
 NX.CVars = NX.CVars or {}
 local CV = NX.CVars
 
-function CV:GetRaw(name)
-    if type(name) ~= "string" then return nil end
-
-    local value
-    if NX.Functions and NX.Functions.GetCVarValue then
-        value = NX.Functions:GetCVarValue(name)
-    elseif C_CVar and C_CVar.GetCVar then
-        local ok, result = pcall(C_CVar.GetCVar, name)
-        if ok then value = result end
-    end
-
-    if value == "1" or value == "0" then
-        return value
-    end
-
-    return nil
+function CV:Get(name)
+    local ok, value = pcall(C_CVar.GetCVar, name)
+    if ok then return value end
 end
 
-function CV:GetBool(name, fallback)
-    local raw = self:GetRaw(name)
-    if raw == "1" then return true end
-    if raw == "0" then return false end
-    return fallback and true or false
-end
-
-function CV:SetBool(name, enabled)
-    if type(name) ~= "string" then return end
-    if NX.Functions and NX.Functions.SetCVarBool then
-        NX.Functions:SetCVarBool(name, enabled)
-        return
-    end
-    local value = enabled and "1" or "0"
-    if C_CVar and C_CVar.SetCVar then
+function CV:Set(name, value)
+    value = tostring(value)
+    if self:Get(name) ~= value then
         pcall(C_CVar.SetCVar, name, value)
     end
 end
 
-function CV:ReconcileBool(name, addonValue)
-    local resolved = addonValue and true or false
-    local raw = self:GetRaw(name)
+function CV:GetBool(name, fallback)
+    local value = self:Get(name)
+    if value == "1" then return true end
+    if value == "0" then return false end
+    return fallback and true or false
+end
 
-    if raw == "1" or raw == "0" then
-        local current = (raw == "1")
-        if current ~= resolved then
-            self:SetBool(name, resolved)
-            return resolved
+function CV:SetBool(name, enabled)
+    self:Set(name, enabled and "1" or "0")
+end
+
+-- Gives a module Enable and Disable methods that hold a CVar at one value and
+-- return it to the player's own value afterwards.
+function CV:Hold(object, path, name, value)
+    local frame
+
+    function object:Enable(byUser)
+        if byUser then NX:GetOption(path).previous = CV:GetBool(name) end
+        if not frame then
+            frame = CreateFrame("Frame")
+            frame:SetScript("OnEvent", function(_, _, changed)
+                if changed == name then CV:SetBool(name, value) end
+            end)
         end
-        return current
+        frame:RegisterEvent("CVAR_UPDATE")
+        CV:SetBool(name, value)
     end
 
-    self:SetBool(name, resolved)
-    return resolved
+    function object:Disable()
+        frame:UnregisterAllEvents()
+        local config = NX:GetOption(path)
+        local previous = config.previous
+        if previous == nil then
+            local ok, default = pcall(C_CVar.GetCVarDefault, name)
+            previous = ok and default == "1"
+        end
+        config.previous = nil
+        CV:SetBool(name, previous)
+    end
 end
 
 local function SeedCVarBackedDefaults(db)
@@ -411,14 +476,18 @@ local function MigrateLegacyAddonFont(db)
 end
 
 local function InitDB()
-    NexusDB = NexusDB or {}
-    MigrateLegacyGreatVault(NexusDB)
-    MigrateLegacyAddonFont(NexusDB)
-    ApplyDefaults(NexusDB, defaults)
-    SeedCVarBackedDefaults(NexusDB)
-    NX.DB = NexusDB
+    NexusSuiteDB = NexusSuiteDB or {}
+    MigrateLegacyGreatVault(NexusSuiteDB)
+    MigrateLegacyAddonFont(NexusSuiteDB)
+    ApplyDefaults(NexusSuiteDB, defaults)
+    SeedCVarBackedDefaults(NexusSuiteDB)
+    -- Blizzard removed Minimap:SetBlipTexture, so resource icons no longer exist.
+    NexusSuiteDB.interface.minimap.enhancedResourceIconsMode = nil
+    NexusSuiteDB.interface.minimap.enhancedResourceIconsEnabled = nil
+    NX.DB = NexusSuiteDB
 end
 
+NX.InitDB = InitDB
 NX.Core = NX.Core or {}
 local C = NX.Core
 
@@ -477,266 +546,15 @@ end
 
 local frame = CreateFrame("Frame")
 
-frame:SetScript("OnEvent", function(_, event, ...)
-    if event == "PLAYER_LOGIN" then
-        InitDB()
-
-        C_Timer.After(0, function()
-            C:UpdateSettingsPanelMovable()
-        end)
-
-        if NX.Settings and NX.Settings.Register then
-            NX.Settings:Register()
-        end
-
-        if NX.Common and NX.Common.SyncQuickReloadSlash then
-            NX.Common:SyncQuickReloadSlash()
-        end
-
-        if NX.Common and NX.Common.Init then
-            NX.Common:Init()
-        end
-
-        if NX.Crosshair and NX.Crosshair.Init then
-            NX.Crosshair:Init()
-        end
-
-        if NX.Vault and NX.Vault.Init then
-            NX.Vault:Init()
-        end
-
-        if NX.Portals and NX.Portals.Init then
-            NX.Portals:Init()
-        end
-
-        if NX.MotionSickness and NX.MotionSickness.Init then
-            NX.MotionSickness:Init()
-        end
-        if NX.SkyridingEffects and NX.SkyridingEffects.Init then
-            NX.SkyridingEffects:Init()
-        end
-        if NX.AchievementScreenshot and NX.AchievementScreenshot.Init then
-            NX.AchievementScreenshot:Init()
-        end
-        if NX.MouseCursor and NX.MouseCursor.Init then
-            NX.MouseCursor:Init()
-        end
-        if NX.AlwaysSharpen and NX.AlwaysSharpen.Init then
-            NX.AlwaysSharpen:Init()
-        end
-        if NX.EnhancedErrorText and NX.EnhancedErrorText.Init then
-            NX.EnhancedErrorText:Init()
-        end
-        if NX.CleanObjectiveTracker and NX.CleanObjectiveTracker.Init then
-            NX.CleanObjectiveTracker:Init()
-        end
-        if NX.MoneyFrameFix and NX.MoneyFrameFix.Init then
-            NX.MoneyFrameFix:Init()
-        end
-        if NX.WaypointAutoPinTracking and NX.WaypointAutoPinTracking.Init then
-            NX.WaypointAutoPinTracking:Init()
-        end
-        if NX.WaypointUnlimitedPinDistance and NX.WaypointUnlimitedPinDistance.Init then
-            NX.WaypointUnlimitedPinDistance:Init()
-        end
-        if NX.WaypointHighlightQuestMarker and NX.WaypointHighlightQuestMarker.Init then
-            NX.WaypointHighlightQuestMarker:Init()
-        end
-
-        if NX.AutoPlaceSpells and NX.AutoPlaceSpells.Init then
-            NX.AutoPlaceSpells:Init()
-        end
-        if NX.Catalyst and NX.Catalyst.Init then
-            NX.Catalyst:Init()
-        end
-        if NX.CVarStateSync and NX.CVarStateSync.Init then
-            NX.CVarStateSync:Init()
-        end
-        if NX.ExtraActionArtwork and NX.ExtraActionArtwork.Init then
-            NX.ExtraActionArtwork:Init()
-        end
-        if NX.HideTalkingHead and NX.HideTalkingHead.Init then
-            NX.HideTalkingHead:Init()
-        end
-        if NX.LuaErrors and NX.LuaErrors.Init then
-            NX.LuaErrors:Init()
-        end
-        if NX.Tutorials and NX.Tutorials.Init then
-            NX.Tutorials:Init()
-        end
-        if NX.HideScreenshotStatus and NX.HideScreenshotStatus.Init then
-            NX.HideScreenshotStatus:Init()
-        end
-        if NX.DeleteDialog and NX.DeleteDialog.Init then
-            NX.DeleteDialog:Init()
-        end
-        if NX.AutoConfirmDialogs and NX.AutoConfirmDialogs.Init then
-            NX.AutoConfirmDialogs:Init()
-        end
-        if NX.AutoDismount and NX.AutoDismount.Init then
-            NX.AutoDismount:Init()
-        end
-        if NX.Cinematics and NX.Cinematics.Init then
-            NX.Cinematics:Init()
-        end
-        if NX.QuestTrackerState and NX.QuestTrackerState.Init then
-            NX.QuestTrackerState:Init()
-        end
-        if NX.AuctionHouse and NX.AuctionHouse.Init then
-            NX.AuctionHouse:Init()
-        end
-        if NX.SimpleFirstCraftBonus and NX.SimpleFirstCraftBonus.Init then
-            NX.SimpleFirstCraftBonus:Init()
-        end
-        if NX.CraftingOrderFilterDefaults and NX.CraftingOrderFilterDefaults.Init then
-            NX.CraftingOrderFilterDefaults:Init()
-        end
-        if NX.AutoWithdrawTreatise and NX.AutoWithdrawTreatise.Init then
-            NX.AutoWithdrawTreatise:Init()
-        end
-        if NX.ArtisanMoxieBags and NX.ArtisanMoxieBags.Init then
-            NX.ArtisanMoxieBags:Init()
-        end
-        if NX.MoxieOnProfessionFrame and NX.MoxieOnProfessionFrame.Init then
-            NX.MoxieOnProfessionFrame:Init()
-        end
-        if NX.Minimap and NX.Minimap.Init then
-            NX.Minimap:Init()
-        end
-        if NX.MinimapResourceIcons and NX.MinimapResourceIcons.Init then
-            NX.MinimapResourceIcons:Init()
-        end
-        if NX.ClickableBuffs and NX.ClickableBuffs.Init then
-            NX.ClickableBuffs:Init()
-        end
-        if NX.StatsPlus and NX.StatsPlus.Init then
-            NX.StatsPlus:Init()
-        end
-        if NX.BankWarboundItems and NX.BankWarboundItems.Init then
-            NX.BankWarboundItems:Init()
-        end
-
-        return
-    end
-
-    if event == "ADDON_LOADED" and ... == "Blizzard_Settings" then
-        C_Timer.After(0, function()
-            C:UpdateSettingsPanelMovable()
-        end)
-    end
-
-    if NX.Functions and NX.Functions.HandleRestrictionEvent then
-        if event == "ENCOUNTER_START"
-            or event == "ENCOUNTER_END"
-            or event == "CHALLENGE_MODE_START"
-            or event == "CHALLENGE_MODE_COMPLETED"
-            or event == "CHALLENGE_MODE_RESET" then
-            NX.Functions:HandleRestrictionEvent(event, ...)
-        end
-    end
-
-    if NX.Portals and NX.Portals.OnEvent then
-        NX.Portals:OnEvent(event, ...)
-    end
-end)
-
 frame:RegisterEvent("PLAYER_LOGIN")
-frame:RegisterEvent("ADDON_LOADED")
-
-frame:RegisterEvent("ENCOUNTER_START")
-frame:RegisterEvent("ENCOUNTER_END")
-
-frame:RegisterEvent("CHALLENGE_MODE_START")
-frame:RegisterEvent("CHALLENGE_MODE_COMPLETED")
-frame:RegisterEvent("CHALLENGE_MODE_RESET")
-frame:RegisterEvent("CHALLENGE_MODE_MAPS_UPDATE")
-
-frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-frame:RegisterEvent("SPELLS_CHANGED")
-
-SLASH_NEXUS1 = "/nx"
-SLASH_NEXUS2 = "/nexus"
-
-SlashCmdList["NEXUS"] = function(msg)
-    if InCombatLockdown and InCombatLockdown() then
-        print("|cffffd200Nexus:|r Slash command blocked in combat state.")
-        return
-    end
-
-    local text = string.lower(tostring(msg or ""))
-    text = string.match(text, "^%s*(.-)%s*$") or ""
-
-    if text ~= "" then
-        local cmd, rest = string.match(text, "^(%S+)%s*(.-)%s*$")
-        if cmd == "help" or cmd == "?" then
-            print("|cffffd200Nexus:|r /nx opens Settings")
-            print("|cffffd200Nexus:|r /nx buffs help")
-            print("|cffffd200Nexus:|r /nx mouse help")
-            print("|cffffd200Nexus:|r /nx minimap help")
-            print("|cffffd200Nexus:|r /nx resourceicons help")
-            print("|cffffd200Nexus:|r /nx warbank help")
-            print("|cffffd200Nexus:|r /nx stats help")
-            print("|cffffd200Nexus:|r /nx vault help")
-            print("|cffffd200Nexus:|r /nx durability help")
-            return
-        end
-        if cmd == "durability" and NX.Common and NX.Common.LowDurability and NX.Common.LowDurability.HandleNxSlash then
-            local handled = NX.Common.LowDurability:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "vault" and NX.Vault and NX.Vault.HandleNxSlash then
-            local handled = NX.Vault:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "buffs" and NX.ClickableBuffs and NX.ClickableBuffs.HandleNxSlash then
-            local handled = NX.ClickableBuffs:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "stats" and NX.StatsPlus and NX.StatsPlus.HandleNxSlash then
-            local handled = NX.StatsPlus:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "mouse" and NX.MouseCursor and NX.MouseCursor.HandleNxSlash then
-            local handled = NX.MouseCursor:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "minimap" and NX.Minimap and NX.Minimap.HandleNxSlash then
-            local handled = NX.Minimap:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if (cmd == "resourceicons" or cmd == "resources") and NX.MinimapResourceIcons and NX.MinimapResourceIcons.HandleNxSlash then
-            local handled = NX.MinimapResourceIcons:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-        if cmd == "warbank" and NX.BankWarboundItems and NX.BankWarboundItems.HandleNxSlash then
-            local handled = NX.BankWarboundItems:HandleNxSlash(rest)
-            if handled then
-                return
-            end
-        end
-
-        print("|cffffd200Nexus:|r Unknown /nx command. Use: /nx help")
-        return
-    end
-
-    if Nexus and Nexus.Settings and Nexus.Settings.Open then
-        Nexus.Settings:Open()
-    end
-end
-
-
+frame:SetScript("OnEvent", function(self)
+    self:UnregisterAllEvents()
+    InitDB()
+    NX.Common:Init()
+    NX.CVarStateSync:Start()
+    NX.AutoSell.Init()
+    NX.TurnIn:ImportLegacy()
+    NX:StartModules()
+    NX.Settings:Register()
+    C:UpdateSettingsPanelMovable()
+end)

@@ -1,58 +1,46 @@
-﻿local NX = Nexus
+-- Remembers whether the objective tracker was collapsed.
+local NX = Nexus
 NX.QuestTrackerState = NX.QuestTrackerState or {}
-do
-    local M = NX.QuestTrackerState
-    local hooked
-    local frame
+local M = NX.QuestTrackerState
+local frame, hooked
 
-    local function ApplyState()
-        if not NX.DB or not NX.DB.system.questTrackerState or not NX.DB.system.questTrackerState.enabled then return end
+local function config()
+    return NX.DB.system.questTrackerState
+end
 
-        local tracker = _G.ObjectiveTrackerFrame
-        if not tracker or not tracker.IsCollapsed or not tracker.SetCollapsed then return end
-
-        local saved = NX.DB.system.questTrackerState.collapsed
-        if saved == nil then
-            NX.DB.system.questTrackerState.collapsed = tracker:IsCollapsed() and true or false
-            return
-        end
-
-        if tracker:IsCollapsed() ~= saved then
-            tracker:SetCollapsed(saved)
-        end
-    end
-
-    local function EnsureHook()
-        if hooked then return end
-        local tracker = _G.ObjectiveTrackerFrame
-        if not tracker or not hooksecurefunc then return end
-
+local function restore()
+    local tracker = ObjectiveTrackerFrame
+    if not tracker or not tracker.SetCollapsed then return end
+    if not hooked then
         hooked = true
         hooksecurefunc(tracker, "SetCollapsed", function(_, collapsed)
-            if NX.DB and NX.DB.system.questTrackerState and NX.DB.system.questTrackerState.enabled then
-                NX.DB.system.questTrackerState.collapsed = collapsed and true or false
-            end
+            if config().enabled then config().collapsed = collapsed and true or false end
         end)
     end
-
-    function M:Apply()
-        C_Timer.After(0, function()
-            EnsureHook()
-            ApplyState()
-        end)
-    end
-
-    function M:OnSettingsChanged() self:Apply() end
-    function M:Init()
-        if not frame then
-            frame = CreateFrame("Frame")
-            frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-            frame:SetScript("OnEvent", function()
-                self:Apply()
-            end)
-        end
-        self:Apply()
+    local collapsed = tracker:IsCollapsed() and true or false
+    if config().collapsed == nil then
+        config().collapsed = collapsed
+    elseif config().collapsed ~= collapsed then
+        tracker:SetCollapsed(config().collapsed)
     end
 end
 
+function M:Enable(byUser)
+    -- Start from what is on screen instead of an old saved state.
+    if byUser then config().collapsed = nil end
+    if not frame then
+        frame = CreateFrame("Frame")
+        frame:SetScript("OnEvent", function() C_Timer.After(0, restore) end)
+    end
+    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    C_Timer.After(0, restore)
+end
 
+function M:Disable()
+    frame:UnregisterAllEvents()
+end
+
+NX:RegisterModule({
+    key = "questTrackerState", page = "tracker", title = "Remember collapsed state",
+    option = "system.questTrackerState.enabled", object = M,
+})

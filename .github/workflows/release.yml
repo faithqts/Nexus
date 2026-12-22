@@ -107,6 +107,12 @@ jobs:
           rsync -a \
             --exclude '.git/' \
             --exclude '.github/' \
+            --exclude '/.githooks/' \
+            --exclude '/tests/' \
+            --exclude '/scripts/' \
+            --exclude '/dist/' \
+            --exclude '/AGENTS.md' \
+            --exclude '/CLAUDE.md' \
             --exclude '.vscode/' \
             --exclude 'references/' \
             --exclude 'node_modules/' \

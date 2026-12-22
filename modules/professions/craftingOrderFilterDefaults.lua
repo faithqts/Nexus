@@ -15,52 +15,8 @@ do
         openDetectionExpiry = 0,
     }
 
-    local callbacksRegistered = false
-
-    function M:EnsureDB()
-        NX.DB.professions.craftingOrderFilterDefaults = NX.DB.professions.craftingOrderFilterDefaults or {}
-        local db = NX.DB.professions.craftingOrderFilterDefaults
-
-        if db.enabled == nil then db.enabled = true end
-        if db.showLearned == nil then db.showLearned = true end
-        if db.haveMaterials == nil then db.haveMaterials = false end
-        if db.showUnlearned == nil then db.showUnlearned = true end
-        if db.hasSkillUp == nil then db.hasSkillUp = false end
-        if db.firstCraftBonus == nil then db.firstCraftBonus = false end
-
-        db.enabled = db.enabled and true or false
-        db.showLearned = db.showLearned and true or false
-        db.haveMaterials = db.haveMaterials and true or false
-        db.showUnlearned = db.showUnlearned and true or false
-        db.hasSkillUp = db.hasSkillUp and true or false
-        db.firstCraftBonus = db.firstCraftBonus and true or false
-
-        return db
-    end
-
     local function CloneFilterSet(filterSet)
-        if not filterSet then
-            return nil
-        end
-
-        if CopyTable then
-            return CopyTable(filterSet)
-        end
-
-        local copy = {}
-        for key, value in pairs(filterSet) do
-            if type(value) == "table" then
-                local innerCopy = {}
-                for innerKey, innerValue in pairs(value) do
-                    innerCopy[innerKey] = innerValue
-                end
-                copy[key] = innerCopy
-            else
-                copy[key] = value
-            end
-        end
-
-        return copy
+        return filterSet and CopyTable(filterSet)
     end
 
     local function SafeCall(func, ...)
@@ -332,10 +288,10 @@ do
             requestOrders = true
         end
 
-        local db = M:EnsureDB()
-        if not db.enabled then
+        if not NX:IsModuleEnabled("orders") then
             return
         end
+        local db = NX.DB.professions.craftingOrderFilterDefaults
 
         if not state.customFiltersApplied then
             SaveCurrentOrdersFilters(frame)
@@ -457,7 +413,7 @@ do
     end
 
     local function OnProfessionsFrameShow(_, frame)
-        local professionsFrame = frame or _G.ProfessionsFrame
+        local professionsFrame = frame or ProfessionsFrame
 
         state.openCycle = state.openCycle + 1
         local thisOpenCycle = state.openCycle
@@ -524,7 +480,7 @@ do
     end
 
     local function OnProfessionsFrameHide(_, frame)
-        RestoreNormalFilters(frame or _G.ProfessionsFrame, true)
+        RestoreNormalFilters(frame or ProfessionsFrame, true)
         state.awaitingInitialOpenTab = false
         state.openSearchTriggered = false
         state.frameShownAt = 0
@@ -532,42 +488,32 @@ do
         state.openDetectionExpiry = 0
     end
 
-    local function RegisterCallbacks()
-        if callbacksRegistered then
-            return
-        end
+    local CALLBACKS = {
+        ["ProfessionsFrame.TabSet"] = OnProfessionsTabSet,
+        ["ProfessionsFrame.Show"] = OnProfessionsFrameShow,
+        ["ProfessionsFrame.Hide"] = OnProfessionsFrameHide,
+    }
 
-        if not EventRegistry or not EventRegistry.RegisterCallback then
-            return
-        end
-
-        EventRegistry:RegisterCallback("ProfessionsFrame.TabSet", OnProfessionsTabSet)
-        EventRegistry:RegisterCallback("ProfessionsFrame.Show", OnProfessionsFrameShow)
-        EventRegistry:RegisterCallback("ProfessionsFrame.Hide", OnProfessionsFrameHide)
-
-        callbacksRegistered = true
+    function M:Enable()
+        for event, callback in pairs(CALLBACKS) do EventRegistry:RegisterCallback(event, callback, self) end
+        self:Refresh()
     end
 
-    function M:OnSettingsChanged()
-        self:EnsureDB()
+    function M:Disable()
+        for event in pairs(CALLBACKS) do EventRegistry:UnregisterCallback(event, self) end
+        local frame = ProfessionsFrame
+        if frame and frame:IsShown() then RestoreNormalFilters(frame, true) end
+    end
 
-        local frame = _G.ProfessionsFrame
-        if not frame or not frame.IsShown or not frame:IsShown() then
-            return
-        end
-
+    function M:Refresh()
+        local frame = ProfessionsFrame
+        if not frame or not frame:IsShown() then return end
         ResetToDefaultFilters(frame)
-
-        local ordersTabID = frame.craftingOrdersTabID
-        if not ordersTabID or not frame.GetTab or frame:GetTab() ~= ordersTabID then
-            return
-        end
-
-        ScheduleOrdersTabFilterApply(frame, false)
+        if IsOnOrdersTab(frame) then ScheduleOrdersTabFilterApply(frame, false) end
     end
 
-    function M:Init()
-        self:EnsureDB()
-        RegisterCallbacks()
-    end
+    NX:RegisterModule({
+        key = "orders", title = "Crafting order filters",
+        option = "professions.craftingOrderFilterDefaults.enabled", object = M,
+    })
 end

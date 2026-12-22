@@ -1,23 +1,29 @@
-## Interface: 120007
+## Interface: 120107
 ## Title: Nexus
 ## Notes: Quality of Life changes for Midnight.
 ## IconTexture: Interface\AddOns\Nexus\media\icon.tga
 ## Category: Quality of Life
 ## X-Category: Quality of Life
 ## Author: Faith
-## Version: 12.0.7.2
-## SavedVariables: NexusDB
-## OptionalDeps: LibSharedMedia-3.0
+## Version: 12.1.7.11
+## SavedVariables: NexusSuiteDB, NexusVendorDB, NexusDepositDB, NexusDepositImport, NexusGoldDB, NexusTalentDB, NexusSellList
+## AddonCompartmentFunc: Nexus_OnCompartmentClick
+## OptionalDeps: APR, LibSharedMedia-3.0, AutoTurnIn
 
-libs\LibStub\LibStub.lua
-libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
-embeds.xml
+bootstrap.lua
+libs/LibStub/LibStub.lua
+libs/CallbackHandler-1.0/CallbackHandler-1.0.lua
+libs/LibSharedMedia-3.0/LibSharedMedia-3.0.lua
 media.lua
-
 core.lua
+modules/registry.lua
 modules/functions/functions.lua
+modules/autosell/vendor.lua
+modules/autosell/commands.lua
+modules/autosell/merchant.lua
 modules/automation/achievementScreenshot.lua
 modules/automation/cinematics.lua
+modules/automation/mysteriousFortuneBags.lua
 modules/combat/crosshair.lua
 modules/combat/cursor.lua
 modules/combat/extraActionArtwork.lua
@@ -28,11 +34,11 @@ modules/interface/skyridingEffects.lua
 modules/interface/alwaysSharpen.lua
 modules/interface/enhancedErrorText.lua
 modules/interface/cleanObjectiveTracker.lua
+modules/interface/coordinates.lua
 modules/interface/lowDurability.lua
 modules/interface/moneyFrameFix.lua
 modules/warbank/bankWarboundItems.lua
 modules/minimap/minimapZoomout.lua
-modules/minimap/enhancedResourceIcons.lua
 modules/minimap/waypointAutoPinTracking.lua
 modules/minimap/waypointUnlimitedPinDistance.lua
 modules/minimap/waypointHighlightQuestMarker.lua
@@ -44,7 +50,6 @@ modules/professions/simpleFirstCraftBonus.lua
 modules/professions/autoWithdrawTreatise.lua
 modules/professions/artisanMoxieBags.lua
 modules/professions/moxieOnProfessionFrame.lua
-modules/settings/panel.lua
 modules/system/cVarStateSync.lua
 modules/system/luaErrors.lua
 modules/system/tutorials.lua
@@ -57,3 +62,44 @@ modules/system/hideScreenshotStatus.lua
 modules/system/deleteDialog.lua
 modules/system/autoConfirmDialogs.lua
 modules/system/questTrackerState.lua
+modules/deposit/WarbandAutoDeposit.lua
+modules/gold/WarbankGoldSync.lua
+modules/quests/core.lua
+modules/quests/api.lua
+modules/quests/view.lua
+modules/quests/PreyWorldQuests.lua
+modules/delves/DelveCompanion.lua
+modules/turnin/data.lua
+modules/turnin/TurnIn.lua
+modules/turnin/rewards.lua
+modules/turnin/skips.lua
+modules/turnin/import.lua
+modules/talents/Builds.lua
+modules/talents/TalentResolver.lua
+modules/talents/Core.lua
+modules/talents/TalentNotice.lua
+modules/talents/Commands.lua
+modules/routes/Faiths.lua
+modules/routes/Variants.lua
+modules/routes/Northshire.lua
+modules/routes/Goldshire.lua
+modules/routes/Redridge.lua
+modules/routes/Duskwood.lua
+modules/routes/LochModan.lua
+modules/routes/Wetlands.lua
+modules/routes/DraenorIntro.lua
+modules/routes/Shadowmoon.lua
+modules/routes/Talador.lua
+modules/routes/Gorgrond.lua
+modules/routes/SpiresOfArak.lua
+modules/routes/Rare-World-Tour.lua
+modules/routes/Handoff.lua
+modules/routes/ProfessionKnowledgeData.lua
+modules/routes/ProfessionKnowledge.lua
+modules/routes/HallowsEndData.lua
+modules/routes/HallowsEnd.lua
+modules/routes/Horde.lua
+modules/routes/Chaining.lua
+modules/settings/anchors.lua
+modules/settings/builder.lua
+modules/settings/panel.lua

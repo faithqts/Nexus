@@ -4,10 +4,10 @@ NX.AutoWithdrawTreatise = NX.AutoWithdrawTreatise or {}
 do
     local M = NX.AutoWithdrawTreatise
     local frame
-    local isProcessing = false
+    Nexus.withdrawing = false
 
     local WITHDRAW_STEP_DELAY = 0.5
-    local ACCOUNT_BANK_TYPE = Enum and Enum.BankType and Enum.BankType.Account
+    local ACCOUNT_BANK_TYPE = Enum.BankType.Account
 
     local MIDNIGHT_TREATISE_BY_PROFESSION = {
         [171] = { itemID = 245755, questID = 95127, midnightSkillLineID = 2906, midnightSpellID = 471003 }, -- Alchemy
@@ -23,109 +23,28 @@ do
         [197] = { itemID = 245756, questID = 95137, midnightSkillLineID = 2918, midnightSpellID = 471015 }, -- Tailoring
     }
 
-    function M:EnsureDB()
-        NX.DB.professions.autoWithdrawTreatise = NX.DB.professions.autoWithdrawTreatise or {}
-        local db = NX.DB.professions.autoWithdrawTreatise
-
-        if db.enabled == nil then
-            db.enabled = false
-        end
-
-        db.enabled = db.enabled and true or false
-        return db
-    end
-
     function M:IsEnabled()
-        local db = self:EnsureDB()
-        return db.enabled == true
-    end
-
-    local function IsQuestCompleted(questID)
-        if not questID then
-            return false
-        end
-
-        if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
-            return C_QuestLog.IsQuestFlaggedCompleted(questID)
-        end
-
-        if IsQuestFlaggedCompleted then
-            return IsQuestFlaggedCompleted(questID)
-        end
-
-        return false
+        return NX:IsModuleEnabled("treatises")
     end
 
     local function GetKnownProfessionTradeSkillLines()
         local known = {}
-
-        if not C_TradeSkillUI or type(C_TradeSkillUI.GetAllProfessionTradeSkillLines) ~= "function" then
-            return known
+        for _, skillLineID in pairs(C_TradeSkillUI.GetAllProfessionTradeSkillLines() or {}) do
+            known[skillLineID] = true
         end
-
-        local skillLines = C_TradeSkillUI.GetAllProfessionTradeSkillLines()
-        if type(skillLines) ~= "table" then
-            return known
-        end
-
-        for _, skillLineID in pairs(skillLines) do
-            if skillLineID then
-                known[skillLineID] = true
-            end
-        end
-
         return known
     end
 
     local function GetKnownPrimaryProfessionInfoBySkillLine()
         local infoBySkillLine = {}
-
-        if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" then
-            return infoBySkillLine
-        end
-
-        local prof1, prof2 = GetProfessions()
-        for _, profIndex in ipairs({ prof1, prof2 }) do
-            if profIndex then
-                local _, _, skillLevel, maxSkillLevel, _, _, skillLineID, bonusSkill, _, _, professionName = GetProfessionInfo(profIndex)
-                if skillLineID then
-                    infoBySkillLine[skillLineID] = {
-                        skillLevel = skillLevel or 0,
-                        maxSkillLevel = maxSkillLevel or 0,
-                        bonusSkill = bonusSkill or 0,
-                        professionName = professionName,
-                    }
-                end
+        local first, second = GetProfessions()
+        for _, index in pairs({ first, second }) do
+            local _, _, skillLevel, maxSkillLevel, _, _, skillLineID = GetProfessionInfo(index)
+            if skillLineID then
+                infoBySkillLine[skillLineID] = { skillLevel = skillLevel or 0, maxSkillLevel = maxSkillLevel or 0 }
             end
         end
-
         return infoBySkillLine
-    end
-
-    local function IsSpellKnownForPlayer(spellID)
-        if not spellID then
-            return false
-        end
-
-        if C_SpellBook and type(C_SpellBook.IsSpellKnown) == "function" then
-            local ok, known = pcall(C_SpellBook.IsSpellKnown, spellID)
-            if ok and known then
-                return true
-            end
-        end
-
-        if C_Spell and type(C_Spell.IsSpellKnown) == "function" then
-            local ok, known = pcall(C_Spell.IsSpellKnown, spellID)
-            if ok and known then
-                return true
-            end
-        end
-
-        if type(IsPlayerSpell) == "function" and IsPlayerSpell(spellID) then
-            return true
-        end
-
-        return false
     end
 
     local function HasRequiredMidnightSkill(baseSkillLineID, treatiseData, knownSkillLines, infoBySkillLine, primaryInfoBySkillLine)
@@ -136,7 +55,7 @@ do
         end
 
         local hasMidnightSkillLine = knownSkillLines[midnightSkillLineID] == true
-        local isMidnightLearnedBySpell = IsSpellKnownForPlayer(midnightSpellID)
+        local isMidnightLearnedBySpell = C_SpellBook.IsSpellKnown(midnightSpellID)
         local hasMidnightLearned = isMidnightLearnedBySpell or hasMidnightSkillLine
         local primaryProfessionInfo = primaryInfoBySkillLine[baseSkillLineID]
 
@@ -149,9 +68,8 @@ do
         end
 
         local skillLevel
-        local maxSkillLevel
 
-        if hasMidnightSkillLine and C_TradeSkillUI and type(C_TradeSkillUI.GetProfessionInfoBySkillLineID) == "function" then
+        if hasMidnightSkillLine then
             local professionInfo = infoBySkillLine[midnightSkillLineID]
             if professionInfo == nil then
                 professionInfo = C_TradeSkillUI.GetProfessionInfoBySkillLineID(midnightSkillLineID) or false
@@ -160,7 +78,6 @@ do
 
             if professionInfo ~= false then
                 skillLevel = professionInfo.skillLevel
-                maxSkillLevel = professionInfo.maxSkillLevel
             end
         end
 
@@ -168,7 +85,6 @@ do
         if primaryProfessionInfo then
             if (primaryProfessionInfo.skillLevel or 0) > 0 then
                 skillLevel = primaryProfessionInfo.skillLevel
-                maxSkillLevel = primaryProfessionInfo.maxSkillLevel
             end
         end
 
@@ -181,10 +97,6 @@ do
     end
 
     local function FindEmptyBagSlot(reservedSlots)
-        if not C_Container or not C_Container.GetContainerFreeSlots then
-            return nil, nil
-        end
-
         for bag = 0, 4 do
             local freeSlots = C_Container.GetContainerFreeSlots(bag)
             if type(freeSlots) == "table" and #freeSlots > 0 then
@@ -205,10 +117,6 @@ do
 
     local function ScanWarbankSlotsByItem(bankTabs, wantedItems)
         local slotsByItem = {}
-
-        if not C_Container or not C_Container.GetContainerNumSlots or not C_Container.GetContainerItemInfo then
-            return slotsByItem
-        end
 
         for _, bagID in ipairs(bankTabs) do
             local numSlots = C_Container.GetContainerNumSlots(bagID) or 0
@@ -248,18 +156,13 @@ do
         for baseSkillLineID, data in pairs(MIDNIGHT_TREATISE_BY_PROFESSION) do
             local hasPrimaryProfession = primaryInfoBySkillLine[baseSkillLineID] ~= nil
             local hasMidnightSkillLine = knownSkillLines[data.midnightSkillLineID] == true
-            local hasMidnightLearned = hasMidnightSkillLine or IsSpellKnownForPlayer(data.midnightSpellID)
+            local hasMidnightLearned = hasMidnightSkillLine or C_SpellBook.IsSpellKnown(data.midnightSpellID)
 
             if hasPrimaryProfession or hasMidnightLearned then
                 local hasRequiredSkill = HasRequiredMidnightSkill(baseSkillLineID, data, knownSkillLines, infoBySkillLine, primaryInfoBySkillLine)
 
-                if hasRequiredSkill and not IsQuestCompleted(data.questID) then
-                    local countInBags = 0
-                    if C_Item and C_Item.GetItemCount then
-                        countInBags = C_Item.GetItemCount(data.itemID, false) or 0
-                    end
-
-                    if countInBags < 1 then
+                if hasRequiredSkill and not C_QuestLog.IsQuestFlaggedCompleted(data.questID) then
+                    if C_Item.GetItemCount(data.itemID, false) < 1 then
                         wantedItems[data.itemID] = true
                     end
                 end
@@ -289,15 +192,13 @@ do
     end
 
     function M:ProcessWithdrawal(retry)
-        if isProcessing then
+        if Nexus.withdrawing then
             return
         end
 
-        if not self:IsEnabled() then
-            return
-        end
-
-        if not ACCOUNT_BANK_TYPE or not C_Bank or not C_Bank.CanViewBank or not C_Bank.FetchPurchasedBankTabIDs then
+        if not self:IsEnabled() then return end
+        if Nexus.BankBusy() then
+            Nexus.WhenBankReady(function() M:ProcessWithdrawal(retry) end)
             return
         end
 
@@ -322,17 +223,21 @@ do
             return
         end
 
-        isProcessing = true
+        Nexus.withdrawing = true
         local reservedSlots = {}
 
+        local function canContinue()
+            return M:IsEnabled() and not InCombatLockdown() and BankFrame and BankFrame:IsShown()
+                and not (MerchantFrame and MerchantFrame:IsShown()) and C_Bank.CanViewBank(ACCOUNT_BANK_TYPE)
+        end
         local function ProcessQueue()
-            if not M:IsEnabled() then
-                isProcessing = false
+            if not canContinue() or CursorHasItem() then
+                Nexus.withdrawing = false
                 return
             end
 
             if #queue == 0 then
-                isProcessing = false
+                Nexus.withdrawing = false
                 return
             end
 
@@ -340,6 +245,8 @@ do
             local info = C_Container.GetContainerItemInfo(task.bagID, task.slot)
 
             if info and info.isLocked then
+                task.retries = (task.retries or 0) + 1
+                if task.retries > 20 then Nexus.withdrawing = false return end
                 table.insert(queue, 1, task)
                 C_Timer.After(0.1, ProcessQueue)
                 return
@@ -357,7 +264,9 @@ do
 
                 local attempts = 0
                 local function CheckCursor()
-                    local cursorType = GetCursorInfo()
+                    if not canContinue() then Nexus.withdrawing = false return end
+                    local cursorType, cursorID = GetCursorInfo()
+                    if cursorType == "item" and cursorID ~= task.itemID then Nexus.withdrawing = false return end
                     if cursorType == "item" then
                         local emptyBag, emptySlot = FindEmptyBagSlot(reservedSlots)
                         if emptyBag and emptySlot then
@@ -386,31 +295,25 @@ do
         ProcessQueue()
     end
 
-    function M:OnSettingsChanged()
-        self:EnsureDB()
-
-        if self:IsEnabled() and BankFrame and BankFrame:IsShown() then
-            C_Timer.After(0.1, function()
-                M:ProcessWithdrawal(0)
+    function M:Enable(byUser)
+        if not frame then
+            frame = CreateFrame("Frame")
+            frame:SetScript("OnEvent", function()
+                C_Timer.After(0.5, function() M:ProcessWithdrawal(0) end)
             end)
         end
-    end
-
-    function M:Init()
-        self:EnsureDB()
-
-        if frame then
-            return
-        end
-
-        frame = CreateFrame("Frame")
         frame:RegisterEvent("BANKFRAME_OPENED")
-        frame:SetScript("OnEvent", function(_, event)
-            if event == "BANKFRAME_OPENED" and M:IsEnabled() then
-                C_Timer.After(0.5, function()
-                    M:ProcessWithdrawal(0)
-                end)
-            end
-        end)
+        if byUser and BankFrame and BankFrame:IsShown() then
+            C_Timer.After(0.1, function() M:ProcessWithdrawal(0) end)
+        end
     end
+
+    function M:Disable()
+        frame:UnregisterAllEvents()
+    end
+
+    NX:RegisterModule({
+        key = "treatises", title = "Withdraw treatises",
+        option = "professions.autoWithdrawTreatise.enabled", object = M,
+    })
 end
